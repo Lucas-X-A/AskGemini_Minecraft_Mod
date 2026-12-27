@@ -14,22 +14,12 @@
 	},
 	"license": "GPL-3.0-only",
 	"icon": "assets/askgemini/icon.png",
-	"environment": "*",
+	"environment": "client",
 	"entrypoints": {
-		"main": [
-			"br.com.lucasxa.askgemini.AskGemini"
-		],
 		"client": [
 			"br.com.lucasxa.askgemini.AskGeminiClient"
 		]
 	},
-	"mixins": [
-		"askgemini.mixins.json",
-		{
-			"config": "askgemini.client.mixins.json",
-			"environment": "client"
-		}
-	],
 	"depends": {
 		"fabricloader": ">=0.20.1",
 		"minecraft": "~26.4",

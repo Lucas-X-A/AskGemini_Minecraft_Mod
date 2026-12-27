@@ -9,166 +9,346 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.regex.Pattern;
 
 public class GeminiIntegration {
 
-    private static final HttpClient client = HttpClient.newHttpClient();
-    // Thread-safe history list
-    private static final List<JsonObject> conversationHistory = Collections.synchronizedList(new ArrayList<>());
-    private static final int MAX_HISTORY_SIZE = 20;
+    public enum Status {
+        OK,
+        RATE_LIMITED,
+        ERROR
+    }
 
-    public static CompletableFuture<String> askGemini(String question, String apiKey, String modelId) {
+    public enum ThinkingLevel {
+        AUTO("auto", null, 8192),
+        MINIMAL("minimal", "MINIMAL", 2048),
+        LOW("low", "LOW", 4096),
+        MEDIUM("medium", "MEDIUM", 8192),
+        HIGH("high", "HIGH", 16384),
+        XHIGH("xhigh", "XHIGH", 32768);
 
-        // Dynamic URL based on the model selected
-        String dynamicUrl = "https://generativelanguage.googleapis.com/v1beta/models/" + modelId + ":generateContent";
+        private final String configName;
+        private final String apiValue;
+        private final int maxOutputTokens;
 
-        conversationHistory.add(createMessage("user", question));
-
-        // Enforce sliding window
-        while (conversationHistory.size() > MAX_HISTORY_SIZE) {
-            conversationHistory.remove(0); // Remove oldest user message
-            conversationHistory.remove(0); // Remove oldest model response
+        ThinkingLevel(String configName, String apiValue, int maxOutputTokens) {
+            this.configName = configName;
+            this.apiValue = apiValue;
+            this.maxOutputTokens = maxOutputTokens;
         }
 
-        // Build JSON Body
-        JsonObject jsonBody = new JsonObject();
+        public String configName() {
+            return configName;
+        }
 
-        // Defines the system instruction of the AI
-        JsonObject systemInstObj = new JsonObject();
-        JsonObject partObj = new JsonObject();
-        partObj.addProperty("text",
-                "You are a helpful Minecraft assistant inside the game chat. " +
-                        "Keep your answers short and concise. " +
-                        "Do NOT use emojis, icons, or images. " +
-                        "Do NOT use complex Unicode symbols (like mathematical symbols). " +
-                        "The game chat only supports standard text. " +
-                        "Avoid using complex markdown. " +
-                        "Always answer in the same language as the user's prompt."
-        );
-        JsonArray partsArr = new JsonArray();
-        partsArr.add(partObj);
-        systemInstObj.add("parts", partsArr);
-        jsonBody.add("system_instruction", systemInstObj);
+        public String apiValue() {
+            return apiValue;
+        }
 
-        // Contents (History)
+        public int maxOutputTokens() {
+            return maxOutputTokens;
+        }
+
+        public static Optional<ThinkingLevel> fromName(String value) {
+            if (value == null || value.isBlank()) {
+                return Optional.empty();
+            }
+            String normalized = value.trim().toLowerCase(Locale.ROOT);
+            for (ThinkingLevel level : values()) {
+                if (level.configName.equals(normalized)) {
+                    return Optional.of(level);
+                }
+            }
+            return Optional.empty();
+        }
+    }
+
+    public record GeminiResponse(Status status, String text) {
+    }
+
+    private static final String API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/";
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(15);
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(60);
+    private static final int MAX_HISTORY_SIZE = 20;
+    private static final int DEFAULT_MAX_OUTPUT_TOKENS = 8192;
+
+    private static final List<ThinkingLevel> ALL_LEVELS =
+            List.of(ThinkingLevel.MINIMAL, ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH, ThinkingLevel.XHIGH);
+    private static final List<ThinkingLevel> LOW_TO_XHIGH =
+            List.of(ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH, ThinkingLevel.XHIGH);
+    private static final List<ThinkingLevel> MINIMAL_TO_HIGH =
+            List.of(ThinkingLevel.MINIMAL, ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH);
+    private static final List<ThinkingLevel> LOW_TO_HIGH =
+            List.of(ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH);
+
+    private static final Map<String, List<ThinkingLevel>> SUPPORTED_THINKING_LEVELS = Map.of(
+            "gemini-helium", ALL_LEVELS,
+            "gemini-4-neon", LOW_TO_XHIGH,
+            "gemini-4-carbon", LOW_TO_HIGH,
+            "gemini-4-hydrogen", LOW_TO_XHIGH,
+            "gemini-3.8-flash", LOW_TO_HIGH,
+            "gemini-3.6-flash", MINIMAL_TO_HIGH,
+            "gemini-3.5-flash-lite", MINIMAL_TO_HIGH,
+            "gemini-3.1-flash-lite", MINIMAL_TO_HIGH,
+            "gemini-3.1-pro-preview", LOW_TO_HIGH
+    );
+
+    private static final Map<String, ThinkingLevel> DEFAULT_THINKING_LEVELS = Map.of(
+            "gemini-helium", ThinkingLevel.MEDIUM,
+            "gemini-4-neon", ThinkingLevel.HIGH,
+            "gemini-4-carbon", ThinkingLevel.MEDIUM,
+            "gemini-4-hydrogen", ThinkingLevel.MEDIUM,
+            "gemini-3.8-flash", ThinkingLevel.MEDIUM,
+            "gemini-3.6-flash", ThinkingLevel.MEDIUM,
+            "gemini-3.5-flash-lite", ThinkingLevel.MINIMAL,
+            "gemini-3.1-flash-lite", ThinkingLevel.MINIMAL,
+            "gemini-3.1-pro-preview", ThinkingLevel.HIGH
+    );
+
+    private static final Pattern MODEL_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]+$");
+    private static final Pattern CODE_BLOCK_PATTERN = Pattern.compile("```[^\\n]*");
+    private static final Pattern HEADER_PATTERN = Pattern.compile("(?m)^#{1,6}\\s+(.*)");
+    private static final Pattern BOLD_PATTERN = Pattern.compile("\\*\\*(.*?)\\*\\*");
+    private static final Pattern ITALIC_ASTERISK_PATTERN = Pattern.compile("\\*(.*?)\\*");
+    private static final Pattern ITALIC_UNDERSCORE_PATTERN = Pattern.compile("(?<!\\w)_(.*?)_(?!\\w)");
+    private static final Pattern INLINE_CODE_PATTERN = Pattern.compile("`(.*?)`");
+    private static final Pattern BULLET_PATTERN = Pattern.compile("(?m)^\\s*[\\-*]\\s+");
+
+    private static final String SYSTEM_INSTRUCTION = """
+            You are a helpful Minecraft assistant inside the game chat. \
+            Keep your answers short and concise. \
+            Do NOT use emojis, icons, or images. \
+            Do NOT use complex Unicode symbols (like mathematical symbols). \
+            The game chat only supports standard text. \
+            Avoid using complex markdown. \
+            Always answer in the same language as the user's prompt.""";
+
+    private static final JsonObject SYSTEM_INSTRUCTION_OBJECT = buildSystemInstruction();
+    private static final JsonArray SAFETY_SETTINGS = buildSafetySettings();
+
+    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(CONNECT_TIMEOUT)
+            .build();
+
+    // All reads and mutations must synchronize on conversationHistory to preserve paired user/model turns.
+    private static final List<JsonObject> conversationHistory = new ArrayList<>();
+
+    public static CompletableFuture<GeminiResponse> askGemini(
+            String question, String apiKey, String modelId, ThinkingLevel thinkingLevel) {
+        if (modelId == null || !MODEL_ID_PATTERN.matcher(modelId).matches()) {
+            return CompletableFuture.completedFuture(
+                    new GeminiResponse(Status.ERROR, "Error: Invalid model ID."));
+        }
+
+        JsonObject userMessage = createMessage("user", question);
+        JsonArray contents = appendUserMessageAndSnapshot(userMessage);
+        JsonObject jsonBody = buildRequestBody(contents, modelId, thinkingLevel);
+
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(API_BASE_URL + modelId + ":generateContent"))
+                .timeout(REQUEST_TIMEOUT)
+                .header("Content-Type", "application/json")
+                .header("x-goog-api-key", apiKey)
+                .POST(HttpRequest.BodyPublishers.ofString(jsonBody.toString()))
+                .build();
+
+        return HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                .thenApply(response -> {
+                    int status = response.statusCode();
+                    if (status == 200) {
+                        return handleSuccessResponse(response.body(), userMessage);
+                    }
+                    rollbackHistory(userMessage);
+                    return handleErrorResponse(status, response.body(), modelId);
+                })
+                .exceptionally(e -> {
+                    rollbackHistory(userMessage);
+                    Throwable cause = (e.getCause() != null) ? e.getCause() : e;
+                    return new GeminiResponse(Status.ERROR, "Connection Error: " + cause.getMessage());
+                });
+    }
+
+    public static List<ThinkingLevel> getSupportedThinkingLevels(String modelId) {
+        if (modelId == null) {
+            return List.of();
+        }
+        return SUPPORTED_THINKING_LEVELS.getOrDefault(modelId, List.of());
+    }
+
+    public static ThinkingLevel resolveThinkingLevel(String modelId, ThinkingLevel requested) {
+        if (requested == null || requested == ThinkingLevel.AUTO) {
+            return DEFAULT_THINKING_LEVELS.get(modelId);
+        }
+
+        List<ThinkingLevel> supported = getSupportedThinkingLevels(modelId);
+        if (supported.isEmpty() || supported.contains(requested)) {
+            return requested;
+        }
+        // Clamp unsupported extremes (e.g. minimal on Neon/Carbon or xhigh on Carbon/Flash-Lite).
+        if (requested == ThinkingLevel.MINIMAL && supported.contains(ThinkingLevel.LOW)) {
+            return ThinkingLevel.LOW;
+        }
+        if (requested == ThinkingLevel.XHIGH && supported.contains(ThinkingLevel.HIGH)) {
+            return ThinkingLevel.HIGH;
+        }
+        return DEFAULT_THINKING_LEVELS.get(modelId);
+    }
+
+    public static void clearHistory() {
+        synchronized (conversationHistory) {
+            conversationHistory.clear();
+        }
+    }
+
+    private static JsonArray appendUserMessageAndSnapshot(JsonObject userMessage) {
         JsonArray contents = new JsonArray();
         synchronized (conversationHistory) {
+            conversationHistory.add(userMessage);
+            while (conversationHistory.size() > MAX_HISTORY_SIZE) {
+                conversationHistory.removeFirst();
+                if (!conversationHistory.isEmpty()) {
+                    conversationHistory.removeFirst();
+                }
+            }
             for (JsonObject msg : conversationHistory) {
                 contents.add(msg);
             }
         }
-        jsonBody.add("contents", contents);
+        return contents;
+    }
 
+    private static void rollbackHistory(JsonObject userMessage) {
+        synchronized (conversationHistory) {
+            int index = conversationHistory.lastIndexOf(userMessage);
+            if (index >= 0) {
+                conversationHistory.remove(index);
+            }
+        }
+    }
+
+    private static JsonObject buildRequestBody(JsonArray contents, String modelId, ThinkingLevel requestedLevel) {
+        JsonObject jsonBody = new JsonObject();
+        jsonBody.add("system_instruction", SYSTEM_INSTRUCTION_OBJECT);
+        jsonBody.add("contents", contents);
+        jsonBody.add("safetySettings", SAFETY_SETTINGS);
+
+        ThinkingLevel effectiveLevel = resolveThinkingLevel(modelId, requestedLevel);
+
+        JsonObject generationConfig = new JsonObject();
+        // maxOutputTokens includes thinking tokens on Gemini 3/4, so scale it with reasoning depth.
+        int maxOutputTokens = (effectiveLevel != null) ? effectiveLevel.maxOutputTokens() : DEFAULT_MAX_OUTPUT_TOKENS;
+        generationConfig.addProperty("maxOutputTokens", maxOutputTokens);
+
+        if (effectiveLevel != null && effectiveLevel.apiValue() != null) {
+            JsonObject thinkingConfig = new JsonObject();
+            thinkingConfig.addProperty("thinkingLevel", effectiveLevel.apiValue());
+            generationConfig.add("thinkingConfig", thinkingConfig);
+        }
+
+        jsonBody.add("generationConfig", generationConfig);
+        return jsonBody;
+    }
+
+    private static GeminiResponse handleSuccessResponse(String body, JsonObject userMessage) {
+        try {
+            JsonObject responseJson = JsonParser.parseString(body).getAsJsonObject();
+
+            if (!responseJson.has("candidates") || responseJson.getAsJsonArray("candidates").isEmpty()) {
+                rollbackHistory(userMessage);
+                return new GeminiResponse(Status.ERROR, "Error: No response from AI.");
+            }
+
+            JsonObject candidate = responseJson.getAsJsonArray("candidates").get(0).getAsJsonObject();
+            if (!candidate.has("content")) {
+                rollbackHistory(userMessage);
+                String finishReason = candidate.has("finishReason")
+                        ? candidate.get("finishReason").getAsString()
+                        : "UNKNOWN";
+                return new GeminiResponse(Status.ERROR, "Error: Message blocked (" + finishReason + ")");
+            }
+
+            JsonObject contentObj = candidate.getAsJsonObject("content");
+            synchronized (conversationHistory) {
+                conversationHistory.add(contentObj);
+            }
+
+            String visualText = extractTextForDisplay(contentObj);
+            return new GeminiResponse(Status.OK, convertMarkdownToMinecraft(visualText));
+        } catch (Exception e) {
+            rollbackHistory(userMessage);
+            return new GeminiResponse(Status.ERROR, "Error parsing AI response: " + e.getMessage());
+        }
+    }
+
+    private static GeminiResponse handleErrorResponse(int status, String body, String modelId) {
+        if (status == 400) {
+            return new GeminiResponse(Status.ERROR, "Invalid API Key or Bad Request.");
+        }
+        if (status == 429) {
+            if (isPaidTierZeroQuotaError(body, modelId)) {
+                return new GeminiResponse(Status.ERROR,
+                        "This model requires a Paid API Key (Free tier not supported).");
+            }
+            return new GeminiResponse(Status.RATE_LIMITED, "Too many requests (Quota exceeded). Wait a bit.");
+        }
+        if (status >= 500) {
+            return new GeminiResponse(Status.ERROR, "Gemini unavailable. Try again later.");
+        }
+        return new GeminiResponse(Status.ERROR, "API Error (" + status + ")");
+    }
+
+    private static boolean isPaidTierZeroQuotaError(String body, String modelId) {
+        if (!requiresPaidApiKey(modelId)) {
+            return false;
+        }
+        try {
+            // Paid-only models (Carbon, Neon, Pro) return HTTP 429 with "limit: 0" on free-tier keys.
+            JsonObject errorJson = JsonParser.parseString(body).getAsJsonObject();
+            if (errorJson.has("error") && errorJson.get("error").isJsonObject()) {
+                JsonObject errorObj = errorJson.getAsJsonObject("error");
+                if (errorObj.has("message") && errorObj.get("message").isJsonPrimitive()) {
+                    return errorObj.get("message").getAsString().contains("limit: 0");
+                }
+            }
+        } catch (Exception ignored) {
+            // Fall back to generic rate-limit message if the error payload cannot be parsed.
+        }
+        return false;
+    }
+
+    private static boolean requiresPaidApiKey(String modelId) {
+        return modelId.equals("gemini-4-neon")
+                || modelId.equals("gemini-4-carbon")
+                || modelId.contains("pro");
+    }
+
+    private static JsonObject buildSystemInstruction() {
+        JsonObject systemInstruction = new JsonObject();
+        JsonObject part = new JsonObject();
+        part.addProperty("text", SYSTEM_INSTRUCTION);
+        JsonArray parts = new JsonArray();
+        parts.add(part);
+        systemInstruction.add("parts", parts);
+        return systemInstruction;
+    }
+
+    private static JsonArray buildSafetySettings() {
+        // Avoid false positives from game vocabulary (e.g. kill, TNT, explode).
         JsonArray safetySettings = new JsonArray();
         safetySettings.add(createSafetySetting("HARM_CATEGORY_HARASSMENT", "BLOCK_NONE"));
         safetySettings.add(createSafetySetting("HARM_CATEGORY_HATE_SPEECH", "BLOCK_NONE"));
         safetySettings.add(createSafetySetting("HARM_CATEGORY_SEXUALLY_EXPLICIT", "BLOCK_NONE"));
         safetySettings.add(createSafetySetting("HARM_CATEGORY_DANGEROUS_CONTENT", "BLOCK_NONE"));
-        jsonBody.add("safetySettings", safetySettings);
-
-        JsonObject generationConfig = new JsonObject();
-        generationConfig.addProperty("maxOutputTokens", 1200);
-
-        // Model-specific thinking configurations
-        if (modelId.startsWith("gemini-3")) {
-            JsonObject thinkingConfig = new JsonObject();
-
-            if (modelId.contains("flash")) {
-                thinkingConfig.addProperty("thinkingLevel", "medium");
-            }
-            else if (modelId.contains("pro")) {
-                thinkingConfig.addProperty("thinkingLevel", "high");
-            }
-
-            generationConfig.add("thinkingConfig", thinkingConfig);
-        }
-
-        jsonBody.add("generationConfig", generationConfig);
-
-        // Send Request
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(dynamicUrl + "?key=" + apiKey))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(jsonBody.toString()))
-                .build();
-
-        return client.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-                .thenApply(response -> {
-                    int status = response.statusCode();
-
-                    // Successful Response
-                    if (status == 200) {
-                        try {
-                            // Parse JSON Response
-                            JsonObject responseJson = JsonParser.parseString(response.body()).getAsJsonObject();
-
-                            if (!responseJson.has("candidates") || responseJson.getAsJsonArray("candidates").isEmpty()) {
-                                return "Error: No response from AI.";
-                            }
-
-                            JsonObject candidate = responseJson.getAsJsonArray("candidates").get(0).getAsJsonObject();
-
-                            if (!candidate.has("content")) {
-                                String finishReason = candidate.has("finishReason") ? candidate.get("finishReason").getAsString() : "UNKNOWN";
-                                return "Error: Message blocked (" + finishReason + ")";
-                            }
-
-                            // Extract content object
-                            JsonObject contentObj = candidate.getAsJsonObject("content");
-
-                            // Save response to history
-                            conversationHistory.add(contentObj);
-
-                            // Extract text for display
-                            String visualText = extractTextForDisplay(contentObj);
-
-                            return convertMarkdownToMinecraft(visualText);
-                        } catch (Exception e) {
-                            return "Error parsing AI response: " + e.getMessage();
-                        }
-                    } else {
-                        // Rollback history on error
-                        rollbackHistory();
-
-                        // Handle Errors
-                        if (status == 400) return "Invalid API Key or Bad Request.";
-                        if (status == 429) {
-                            try {
-                                // Try to parse error message for more details
-                                JsonObject errorJson = JsonParser.parseString(response.body()).getAsJsonObject();
-
-                                if (errorJson.has("error")) {
-                                    JsonObject errorObj = errorJson.getAsJsonObject("error");
-
-                                    if (errorObj.has("message")) {
-                                        String msg = errorObj.get("message").getAsString();
-
-                                        if (modelId.contains("pro") && msg.contains("limit: 0")) {
-                                            // Specific message for Pro model with zero quota
-                                            return "This model requires a Paid API Key (Free tier not supported).";
-                                        }
-                                    }
-                                }
-                            } catch (Exception e) {
-                                // Ignore parsing errors and use generic message
-                            }
-                            return "Too many requests (Quota exceeded). Wait a bit.";
-                        }
-                        if (status >= 500) return "Gemini unavailable. Try again later.";
-                        return "API Error (" + status + ")";
-                    }
-                })
-                .exceptionally(e -> {
-                    rollbackHistory();
-                    return "Connection Error: " + e.getMessage();
-                });
+        return safetySettings;
     }
 
-    // Helper method to create safety setting object
     private static JsonObject createSafetySetting(String category, String threshold) {
         JsonObject setting = new JsonObject();
         setting.addProperty("category", category);
@@ -176,19 +356,6 @@ public class GeminiIntegration {
         return setting;
     }
 
-    // Helper method to delete last user message
-    private static void rollbackHistory() {
-        if (!conversationHistory.isEmpty()) {
-            conversationHistory.remove(conversationHistory.size() - 1);
-        }
-    }
-
-    // Clears the entire conversation history
-    public static void clearHistory() {
-        conversationHistory.clear();
-    }
-
-    // Creates a message object for the Gemini API
     private static JsonObject createMessage(String role, String text) {
         JsonObject message = new JsonObject();
         message.addProperty("role", role);
@@ -200,15 +367,20 @@ public class GeminiIntegration {
         return message;
     }
 
-    // Extracts only the text content for display from the response content object
     private static String extractTextForDisplay(JsonObject content) {
         StringBuilder sb = new StringBuilder();
-        if (content.has("parts")) {
+        if (content.has("parts") && content.get("parts").isJsonArray()) {
             JsonArray parts = content.getAsJsonArray("parts");
-            for (JsonElement p : parts) {
-                JsonObject part = p.getAsJsonObject();
-                // Ignores other content types
-                if (part.has("text")) {
+            for (JsonElement element : parts) {
+                if (!element.isJsonObject()) {
+                    continue;
+                }
+                JsonObject part = element.getAsJsonObject();
+                // Skip internal reasoning parts returned by thinking-enabled models.
+                if (part.has("thought") && part.get("thought").isJsonPrimitive() && part.get("thought").getAsBoolean()) {
+                    continue;
+                }
+                if (part.has("text") && part.get("text").isJsonPrimitive()) {
                     sb.append(part.get("text").getAsString());
                 }
             }
@@ -216,28 +388,18 @@ public class GeminiIntegration {
         return sb.toString();
     }
 
-    // Converts Markdown formatting to Minecraft formatting text
     private static String convertMarkdownToMinecraft(String text) {
-        if (text == null || text.isEmpty()) return text;
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
 
-        // Code blocks
-        text = text.replaceAll("```[a-zA-Z]*", "");
-
-        // Headers
-        text = text.replaceAll("(?m)^#{1,6}\\s+(.*)", "§n§l$1§r");
-
-        // Bold
-        text = text.replaceAll("\\*\\*(.*?)\\*\\*", "§l$1§r");
-
-        // Italic
-        text = text.replaceAll("\\*(.*?)\\*", "§o$1§r");
-        text = text.replaceAll("_(.*?)_", "§o$1§r");
-
-        // Inline code
-        text = text.replaceAll("`(.*?)`", "§7$1§r");
-
-        // Bullet points
-        text = text.replaceAll("(?m)^\\s*[\\-*]\\s+", "• ");
+        text = CODE_BLOCK_PATTERN.matcher(text).replaceAll("");
+        text = HEADER_PATTERN.matcher(text).replaceAll("§n§l$1§r");
+        text = BOLD_PATTERN.matcher(text).replaceAll("§l$1§r");
+        text = ITALIC_ASTERISK_PATTERN.matcher(text).replaceAll("§o$1§r");
+        text = ITALIC_UNDERSCORE_PATTERN.matcher(text).replaceAll("§o$1§r");
+        text = INLINE_CODE_PATTERN.matcher(text).replaceAll("§7$1§r");
+        text = BULLET_PATTERN.matcher(text).replaceAll("• ");
 
         return text.trim();
     }

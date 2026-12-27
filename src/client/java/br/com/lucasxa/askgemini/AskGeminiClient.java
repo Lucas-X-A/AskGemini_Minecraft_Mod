@@ -9,210 +9,302 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 public class AskGeminiClient implements ClientModInitializer {
 
-	// Scheduler for delayed tasks
-	private static final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1);
+    public static final String MOD_ID = "askgemini";
+    public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
-	@Override
-	public void onInitializeClient() {
-		// Load Configuration on Startup
-		ConfigManager.load();
-		System.out.println("[AskGemini] Config loaded.");
+    private static final List<String> CHAT_PREFIXES = List.of("@Gemini ", "@gemini ", "@GEMINI ");
+    private static final int PREFIX_DISPLAY_LENGTH = 7;
+    private static final int SLOW_RESPONSE_DELAY_SECONDS = 15;
+    private static final int MAX_LINE_CHARS = 100;
 
-		// Register Commands
-		ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+    private static final ScheduledExecutorService SCHEDULER = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "AskGemini-Scheduler");
+        thread.setDaemon(true);
+        return thread;
+    });
 
-			// Model Suggestions Provider
-			SuggestionProvider<FabricClientCommandSource> MODEL_SUGGESTIONS = (context, builder) -> {
-				builder.suggest("gemini-2.5-flash", Component.literal("§bBest cost-benefit model: §7Comprehensive features, low-latency processing."));
-				builder.suggest("gemini-2.5-flash-lite", Component.literal("§bFastest flash model: §7Optimized for cost efficiency and high processing capacity."));
-				builder.suggest("gemini-2.5-pro", Component.literal("§bReasoning model: §7Smarter, advanced reasoning. §c§l[REQUIRES PAID API KEY]"));
-				builder.suggest("gemini-3-flash-preview", Component.literal("§bMost balanced model: §7Faster and cutting-edge intelligence."));
-				builder.suggest("gemini-3-pro-preview", Component.literal("§bBest model for multimodal understanding: §7Deeper interactivity. §c§l[REQUIRES PAID API KEY]"));
-				return builder.buildFuture();
-			};
+    private static final SuggestionProvider<FabricClientCommandSource> MODEL_SUGGESTIONS = (context, builder) -> {
+        builder.suggest("gemini-helium", Component.literal("§bRecommended all-rounder: §7Best-in-class intelligence and speed, 5 thinking levels (Free & Paid)."));
+        builder.suggest("gemini-3.5-flash-lite", Component.literal("§bFastest & lightest: §7Ultra-low latency and cost for quick chat (Free & Paid)."));
+        builder.suggest("gemini-4-neon", Component.literal("§bFrontier reasoning: §7Deeper intelligence with fast completion. §c§l[REQUIRES PAID API KEY]"));
+        builder.suggest("gemini-4-carbon", Component.literal("§bStrongest reasoning: §7Maximum depth for the hardest problems. §c§l[REQUIRES PAID API KEY]"));
+        return builder.buildFuture();
+    };
 
-			dispatcher.register(ClientCommands.literal("gemini")
+    private static final SuggestionProvider<FabricClientCommandSource> THINKING_SUGGESTIONS = (context, builder) -> {
+        builder.suggest("auto", Component.literal("§bModel default: §7Automatically picks the recommended reasoning depth for the active model."));
+        List<GeminiIntegration.ThinkingLevel> supported =
+                GeminiIntegration.getSupportedThinkingLevels(ConfigManager.getModel());
+        List<GeminiIntegration.ThinkingLevel> levelsToSuggest = supported.isEmpty()
+                ? List.of(
+                        GeminiIntegration.ThinkingLevel.MINIMAL,
+                        GeminiIntegration.ThinkingLevel.LOW,
+                        GeminiIntegration.ThinkingLevel.MEDIUM,
+                        GeminiIntegration.ThinkingLevel.HIGH,
+                        GeminiIntegration.ThinkingLevel.XHIGH)
+                : supported;
 
-					// Subcommand: /gemini config <API_KEY>
-					.then(ClientCommands.literal("config")
-							.then(ClientCommands.argument("key", StringArgumentType.greedyString())
-									.executes(context -> {
-										String newKey = StringArgumentType.getString(context, "key");
-										ConfigManager.setApiKey(newKey);
-										// User Feedback
-										context.getSource().sendFeedback(
-												Component.literal("§a[AskGemini] API Key saved successfully!"));
-										return 1;
-									})
-							)
-					)
+        for (GeminiIntegration.ThinkingLevel level : levelsToSuggest) {
+            builder.suggest(level.configName(), Component.literal(thinkingLevelTooltip(level)));
+        }
+        return builder.buildFuture();
+    };
 
-					// Subcommand: /gemini clear (Reset Conversation Context)
-					.then(ClientCommands.literal("clear")
-							.executes(context -> {
-								GeminiIntegration.clearHistory();
-								context.getSource().sendFeedback(
-										Component.literal("§a[AskGemini] Conversation history cleared! Context reset."));
-								return 1;
-							})
-					)
+    @Override
+    public void onInitializeClient() {
+        ConfigManager.load();
+        LOGGER.info("Config loaded.");
+        registerCommands();
+        registerChatListener();
+    }
 
-					// Subcommand: /gemini model <modelId> (Switch AI Model)
-					.then(ClientCommands.literal("model")
-							.then(ClientCommands.argument("modelId", StringArgumentType.string())
-									.suggests(MODEL_SUGGESTIONS)
-									.executes(context -> {
-										String newModel = StringArgumentType.getString(context, "modelId");
-										ConfigManager.setModel(newModel); // Save model to config
-										context.getSource().sendFeedback(
-												Component.literal("§a[AskGemini] Model switched to: §b" + newModel));
-										return 1;
-									})
-							)
-					)
+    private void registerCommands() {
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+                dispatcher.register(ClientCommands.literal("gemini")
+                        .then(ClientCommands.literal("config")
+                                .then(ClientCommands.argument("key", StringArgumentType.greedyString())
+                                        .executes(context -> {
+                                            String newKey = StringArgumentType.getString(context, "key");
+                                            ConfigManager.setApiKey(newKey);
+                                            context.getSource().sendFeedback(
+                                                    Component.literal("§a[AskGemini] API Key saved successfully!"));
+                                            return 1;
+                                        })
+                                )
+                        )
+                        .then(ClientCommands.literal("clear")
+                                .executes(context -> {
+                                    GeminiIntegration.clearHistory();
+                                    context.getSource().sendFeedback(
+                                            Component.literal("§a[AskGemini] Conversation history cleared! Context reset."));
+                                    return 1;
+                                })
+                        )
+                        .then(ClientCommands.literal("model")
+                                .then(ClientCommands.argument("modelId", StringArgumentType.string())
+                                        .suggests(MODEL_SUGGESTIONS)
+                                        .executes(context -> {
+                                            String newModel = StringArgumentType.getString(context, "modelId");
+                                            ConfigManager.setModel(newModel);
+                                            String activeModel = ConfigManager.getModel();
+                                            context.getSource().sendFeedback(
+                                                    Component.literal("§a[AskGemini] Model switched to: §b" + activeModel));
 
-					// Subcommand: /gemini help (Show Command List)
-					.then(ClientCommands.literal("help")
-							.executes(context -> {
-								var source = context.getSource();
-								source.sendFeedback(Component.literal("§b§m      §r §bAskGemini Help §r§b§m      "));
-								source.sendFeedback(Component.literal("§e/gemini config <key> §7- Set your Google AI API Key."));
-								source.sendFeedback(Component.literal("§e/gemini clear §7- Delete conversation history (fix hallucinations)."));
-								source.sendFeedback(Component.literal("§e/gemini model <name> §7- Switch AI Model."));
-								source.sendFeedback(Component.literal("§e/gemini help §7- Show this command list."));
-								source.sendFeedback(Component.literal("§bUsage: §fSimply type §b@gemini §e<your question> §fin chat."));
-								source.sendFeedback(Component.literal("§b§m                                "));
-								return 1;
-							})
-					)
-			);
-		});
+                                            GeminiIntegration.ThinkingLevel configuredLevel = ConfigManager.getThinkingLevel();
+                                            List<GeminiIntegration.ThinkingLevel> supported =
+                                                    GeminiIntegration.getSupportedThinkingLevels(activeModel);
+                                            if (configuredLevel != GeminiIntegration.ThinkingLevel.AUTO
+                                                    && !supported.isEmpty()
+                                                    && !supported.contains(configuredLevel)) {
+                                                GeminiIntegration.ThinkingLevel effective =
+                                                        GeminiIntegration.resolveThinkingLevel(activeModel, configuredLevel);
+                                                context.getSource().sendFeedback(
+                                                        Component.literal("§e[AskGemini] Note: §b" + activeModel
+                                                                + " §edoes not support thinking level §b" + configuredLevel.configName()
+                                                                + "§e; using §b" + effective.configName() + "§e."));
+                                            }
+                                            return 1;
+                                        })
+                                )
+                        )
+                        .then(ClientCommands.literal("thinking")
+                                .then(ClientCommands.argument("level", StringArgumentType.word())
+                                        .suggests(THINKING_SUGGESTIONS)
+                                        .executes(context -> {
+                                            String rawLevel = StringArgumentType.getString(context, "level");
+                                            Optional<GeminiIntegration.ThinkingLevel> parsed =
+                                                    GeminiIntegration.ThinkingLevel.fromName(rawLevel);
+                                            if (parsed.isEmpty()) {
+                                                context.getSource().sendFeedback(
+                                                        Component.literal("§c[AskGemini] Invalid thinking level. Use: auto, minimal, low, medium, high, or xhigh."));
+                                                return 0;
+                                            }
 
-		// Register Chat Listener
-		ClientSendMessageEvents.ALLOW_CHAT.register((message) -> {
-			if (message.startsWith("@Gemini ") || message.startsWith("@gemini ") || message.startsWith("@GEMINI ")) {
-				Minecraft client = Minecraft.getInstance();
+                                            GeminiIntegration.ThinkingLevel chosen = parsed.get();
+                                            String activeModel = ConfigManager.getModel();
+                                            List<GeminiIntegration.ThinkingLevel> supported =
+                                                    GeminiIntegration.getSupportedThinkingLevels(activeModel);
+                                            if (chosen != GeminiIntegration.ThinkingLevel.AUTO
+                                                    && !supported.isEmpty()
+                                                    && !supported.contains(chosen)) {
+                                                String allowed = supported.stream()
+                                                        .map(GeminiIntegration.ThinkingLevel::configName)
+                                                        .collect(Collectors.joining(", "));
+                                                context.getSource().sendFeedback(
+                                                        Component.literal("§c[AskGemini] Model §b" + activeModel
+                                                                + " §cdoes not support §b" + chosen.configName()
+                                                                + "§c. Supported: §e" + allowed + " §c(or auto)."));
+                                                return 0;
+                                            }
 
-				// Check if API Key exists
-				if (!ConfigManager.hasKey()) {
-                    if (client.player != null) {
-                        client.player.sendSystemMessage(
-                                Component.literal("§c[AskGemini] Error: API Key not configured. Use: /gemini config <YOUR_API_KEY>")
-                        );
-                    }
-                    return false;
-				}
+                                            ConfigManager.setThinkingLevel(chosen);
+                                            context.getSource().sendFeedback(
+                                                    Component.literal("§a[AskGemini] Thinking level set to: §b" + chosen.configName()));
+                                            return 1;
+                                        })
+                                )
+                        )
+                        .then(ClientCommands.literal("help")
+                                .executes(context -> {
+                                    var source = context.getSource();
+                                    source.sendFeedback(Component.literal("§b§m      §r §bAskGemini Help §r§b§m      "));
+                                    source.sendFeedback(Component.literal("§e/gemini config <key> §7- Set your Google AI API Key."));
+                                    source.sendFeedback(Component.literal("§e/gemini clear §7- Delete conversation history (fix hallucinations)."));
+                                    source.sendFeedback(Component.literal("§e/gemini model <name> §7- Switch AI Model."));
+                                    source.sendFeedback(Component.literal("§e/gemini thinking <level> §7- Set thinking level (auto, minimal, low, medium, high, xhigh)."));
+                                    source.sendFeedback(Component.literal("§e/gemini help §7- Show this command list."));
+                                    source.sendFeedback(Component.literal("§bUsage: §fSimply type §b@gemini §e<your question> §fin chat."));
+                                    source.sendFeedback(Component.literal("§b§m                                "));
+                                    return 1;
+                                })
+                        )
+                )
+        );
+    }
 
+    private void registerChatListener() {
+        ClientSendMessageEvents.ALLOW_CHAT.register(message -> {
+            if (!matchesPrefix(message)) {
+                return true;
+            }
+
+            Minecraft client = Minecraft.getInstance();
+
+            if (!ConfigManager.hasKey()) {
                 if (client.player != null) {
-					// Echo user's question in chat
-                    String playerName = client.player.getName().getString();
-					String rawPrefix = message.substring(0, 7);
-					String content = message.substring(7);
-					Component userChatEntry = Component.literal("<" + playerName + "> §b" + rawPrefix + "§f" + content);
-					client.gui.hud.getChat().addClientSystemMessage(userChatEntry);
-
-					// Visual "Thinking..." feedback
-					client.player.sendSystemMessage(Component.literal("§7§o[Gemini] Thinking..."));
+                    client.player.sendSystemMessage(
+                            Component.literal("§c[AskGemini] Error: API Key not configured. Use: /gemini config <YOUR_API_KEY>")
+                    );
                 }
+                return false;
+            }
 
-				String question = message.substring(8);
+            String question = message.substring(PREFIX_DISPLAY_LENGTH + 1).trim();
+            if (question.isEmpty()) {
+                if (client.player != null) {
+                    client.player.sendSystemMessage(
+                            Component.literal("§c[AskGemini] Error: Please provide a question after @gemini.")
+                    );
+                }
+                // Prevent the message from being sent to the multiplayer server.
+                return false;
+            }
 
-				// Schedule delayed "Still thinking..." message
-				ScheduledFuture<?> slowResponseTask = scheduler.schedule(() -> {
-					// Asynchronous task
-					client.execute(() -> {
-						if (client.player != null) {
-							client.player.sendSystemMessage(
-									Component.literal("§7§o[Gemini] Still thinking...")
-							);
-						}
-					});
-				}, 15, TimeUnit.SECONDS);
+            if (client.player != null) {
+                String playerName = client.player.getName().getString();
+                String rawPrefix = message.substring(0, PREFIX_DISPLAY_LENGTH);
+                String content = message.substring(PREFIX_DISPLAY_LENGTH);
+                Component userChatEntry = Component.literal("<" + playerName + "> §b" + rawPrefix + "§f" + content);
+                client.gui.hud.getChat().addClientSystemMessage(userChatEntry);
+                client.player.sendSystemMessage(Component.literal("§7§o[Gemini] Thinking..."));
+            }
 
-                // Call API using the saved Key
-				GeminiIntegration.askGemini(question, ConfigManager.getApiKey(), ConfigManager.getModel())
-						.thenAccept(response -> {
-							// Cancel the "Still thinking..." message
-							slowResponseTask.cancel(false);
+            ScheduledFuture<?> slowResponseTask = SCHEDULER.schedule(() ->
+                    // Marshal chat updates back to the Minecraft render thread.
+                    client.execute(() -> {
+                        if (client.player != null) {
+                            client.player.sendSystemMessage(Component.literal("§7§o[Gemini] Still thinking..."));
+                        }
+                    }), SLOW_RESPONSE_DELAY_SECONDS, TimeUnit.SECONDS);
 
-							// Asynchronous task
-							client.execute(() -> {
-								if (client.player == null) return;
+            GeminiIntegration.askGemini(
+                    question, ConfigManager.getApiKey(), ConfigManager.getModel(), ConfigManager.getThinkingLevel())
+                    .thenAccept(response -> {
+                        slowResponseTask.cancel(false);
+                        // Marshal chat updates back to the Minecraft render thread.
+                        client.execute(() -> renderResponse(client, response));
+                    });
 
-								String prefixColor = "§b"; // Blue
-								String textColor = "§f"; // White
+            // Prevent the message from being sent to the multiplayer server.
+            return false;
+        });
+    }
 
-								if (response.startsWith("Too many requests")) {
-									prefixColor = "§6"; // Golden
-									textColor = "§e";   // Yellow
-								}
-								else if (response.startsWith("Error parsing AI") ||
-										 response.startsWith("Invalid API Key") ||
-										 response.startsWith("Gemini unavailable") ||
-									     response.startsWith("API Error") ||
-									     response.startsWith("Connection Error") ||
-								         response.startsWith("Error:") ||
-								         response.startsWith("This model requires a Paid API Key")) {
-									prefixColor = "§c"; // Red
-									textColor = "§c"; // Red
-								}
+    private static String thinkingLevelTooltip(GeminiIntegration.ThinkingLevel level) {
+        return switch (level) {
+            case AUTO -> "§bModel default: §7Automatically picks the recommended reasoning depth.";
+            case MINIMAL -> "§bLowest latency: §7Near-off thinking for fast chat responses.";
+            case LOW -> "§bFast & light: §7Few thinking tokens with quick responses.";
+            case MEDIUM -> "§bBalanced: §7Good reasoning quality with responsive speed.";
+            case HIGH -> "§bDeep reasoning: §7Thorough multi-step thinking for complex questions.";
+            case XHIGH -> "§bMaximum reasoning: §7Deepest thinking for the hardest problems (higher latency).";
+        };
+    }
 
-								// Divides the response into lines for better formatting
-                                String[] paragraphs = response.split("\n");
+    private static boolean matchesPrefix(String message) {
+        for (String prefix : CHAT_PREFIXES) {
+            if (message.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
-                                boolean isFirstLine = true;
+    private static void renderResponse(Minecraft client, GeminiIntegration.GeminiResponse response) {
+        if (client.player == null) {
+            return;
+        }
 
-                                for (String paragraph : paragraphs) {
-                                    if (paragraph.trim().isEmpty()) continue;
+        String prefixColor = switch (response.status()) {
+            case OK -> "§b";
+            case RATE_LIMITED -> "§6";
+            case ERROR -> "§c";
+        };
+        String textColor = switch (response.status()) {
+            case OK -> "§f";
+            case RATE_LIMITED -> "§e";
+            case ERROR -> "§c";
+        };
 
-                                    // Wrap long lines
-                                    List<String> wrappedLines = wrapText(paragraph, 100);
+        String[] paragraphs = response.text().split("\n");
+        boolean isFirstLine = true;
 
-                                    for (String visualLine : wrappedLines) {
-                                        if (isFirstLine) {
-                                            client.player.sendSystemMessage(Component.literal(prefixColor + "[Gemini] " + textColor + visualLine));
-                                            isFirstLine = false;
-                                        } else {
-                                            client.player.sendSystemMessage(Component.literal(textColor + " " + visualLine));
-                                        }
-                                    }
-                                }
-							});
-						});
+        for (String paragraph : paragraphs) {
+            if (paragraph.trim().isEmpty()) {
+                continue;
+            }
 
-				return false; // Prevent the message from being sent to the multiplayer server
-			}
-			return true; // Allow normal chat messages
-		});
-	}
+            for (String visualLine : wrapText(paragraph, MAX_LINE_CHARS)) {
+                if (isFirstLine) {
+                    client.player.sendSystemMessage(Component.literal(prefixColor + "[Gemini] " + textColor + visualLine));
+                    isFirstLine = false;
+                } else {
+                    client.player.sendSystemMessage(Component.literal(textColor + " " + visualLine));
+                }
+            }
+        }
+    }
 
-    // Simple Word Wrap Implementation
-    private List<String> wrapText(String text, int maxChars) {
+    private static List<String> wrapText(String text, int maxChars) {
         List<String> lines = new ArrayList<>();
         String[] words = text.split(" ");
         StringBuilder currentLine = new StringBuilder();
 
         for (String word : words) {
-            // If adding the next word exceeds the limit, start a new line
-            if (currentLine.length() + word.length() + 1 > maxChars) {
+            if (!currentLine.isEmpty() && currentLine.length() + word.length() + 1 > maxChars) {
                 lines.add(currentLine.toString());
-                currentLine = new StringBuilder();
+                currentLine.setLength(0);
             }
-            if (currentLine.length() > 0) {
+            if (!currentLine.isEmpty()) {
                 currentLine.append(" ");
             }
             currentLine.append(word);
         }
-        if (currentLine.length() > 0) {
+        if (!currentLine.isEmpty()) {
             lines.add(currentLine.toString());
         }
         return lines;
