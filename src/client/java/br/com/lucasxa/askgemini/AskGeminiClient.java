@@ -3,12 +3,12 @@ package br.com.lucasxa.askgemini;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.text.Text;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -32,65 +32,65 @@ public class AskGeminiClient implements ClientModInitializer {
 
 			// Model Suggestions Provider
 			SuggestionProvider<FabricClientCommandSource> MODEL_SUGGESTIONS = (context, builder) -> {
-				builder.suggest("gemini-2.5-flash", Text.of("§bBest cost-benefit model: §7Comprehensive features, low-latency processing."));
-				builder.suggest("gemini-2.5-flash-lite", Text.of("§bFastest flash model: §7Optimized for cost efficiency and high processing capacity."));
-				builder.suggest("gemini-2.5-pro", Text.of("§bReasoning model: §7Smarter, advanced reasoning. §c§l[REQUIRES PAID API KEY]"));
-				builder.suggest("gemini-3-flash-preview", Text.of("§bMost balanced model: §7Faster and cutting-edge intelligence."));
-				builder.suggest("gemini-3-pro-preview", Text.of("§bBest model for multimodal understanding: §7Deeper interactivity. §c§l[REQUIRES PAID API KEY]"));
+				builder.suggest("gemini-2.5-flash", Component.literal("§bBest cost-benefit model: §7Comprehensive features, low-latency processing."));
+				builder.suggest("gemini-2.5-flash-lite", Component.literal("§bFastest flash model: §7Optimized for cost efficiency and high processing capacity."));
+				builder.suggest("gemini-2.5-pro", Component.literal("§bReasoning model: §7Smarter, advanced reasoning. §c§l[REQUIRES PAID API KEY]"));
+				builder.suggest("gemini-3-flash-preview", Component.literal("§bMost balanced model: §7Faster and cutting-edge intelligence."));
+				builder.suggest("gemini-3-pro-preview", Component.literal("§bBest model for multimodal understanding: §7Deeper interactivity. §c§l[REQUIRES PAID API KEY]"));
 				return builder.buildFuture();
 			};
 
-			dispatcher.register(ClientCommandManager.literal("gemini")
+			dispatcher.register(ClientCommands.literal("gemini")
 
 					// Subcommand: /gemini config <API_KEY>
-					.then(ClientCommandManager.literal("config")
-							.then(ClientCommandManager.argument("key", StringArgumentType.greedyString())
+					.then(ClientCommands.literal("config")
+							.then(ClientCommands.argument("key", StringArgumentType.greedyString())
 									.executes(context -> {
 										String newKey = StringArgumentType.getString(context, "key");
 										ConfigManager.setApiKey(newKey);
 										// User Feedback
 										context.getSource().sendFeedback(
-												Text.of("§a[AskGemini] API Key saved successfully!"));
+												Component.literal("§a[AskGemini] API Key saved successfully!"));
 										return 1;
 									})
 							)
 					)
 
 					// Subcommand: /gemini clear (Reset Conversation Context)
-					.then(ClientCommandManager.literal("clear")
+					.then(ClientCommands.literal("clear")
 							.executes(context -> {
 								GeminiIntegration.clearHistory();
 								context.getSource().sendFeedback(
-										Text.of("§a[AskGemini] Conversation history cleared! Context reset."));
+										Component.literal("§a[AskGemini] Conversation history cleared! Context reset."));
 								return 1;
 							})
 					)
 
 					// Subcommand: /gemini model <modelId> (Switch AI Model)
-					.then(ClientCommandManager.literal("model")
-							.then(ClientCommandManager.argument("modelId", StringArgumentType.string())
+					.then(ClientCommands.literal("model")
+							.then(ClientCommands.argument("modelId", StringArgumentType.string())
 									.suggests(MODEL_SUGGESTIONS)
 									.executes(context -> {
 										String newModel = StringArgumentType.getString(context, "modelId");
 										ConfigManager.setModel(newModel); // Save model to config
 										context.getSource().sendFeedback(
-												Text.of("§a[AskGemini] Model switched to: §b" + newModel));
+												Component.literal("§a[AskGemini] Model switched to: §b" + newModel));
 										return 1;
 									})
 							)
 					)
 
 					// Subcommand: /gemini help (Show Command List)
-					.then(ClientCommandManager.literal("help")
+					.then(ClientCommands.literal("help")
 							.executes(context -> {
 								var source = context.getSource();
-								source.sendFeedback(Text.of("§b§m      §r §bAskGemini Help §r§b§m      "));
-								source.sendFeedback(Text.of("§e/gemini config <key> §7- Set your Google AI API Key."));
-								source.sendFeedback(Text.of("§e/gemini clear §7- Delete conversation history (fix hallucinations)."));
-								source.sendFeedback(Text.of("§e/gemini model <name> §7- Switch AI Model."));
-								source.sendFeedback(Text.of("§e/gemini help §7- Show this command list."));
-								source.sendFeedback(Text.of("§bUsage: §fSimply type §b@gemini §e<your question> §fin chat."));
-								source.sendFeedback(Text.of("§b§m                                "));
+								source.sendFeedback(Component.literal("§b§m      §r §bAskGemini Help §r§b§m      "));
+								source.sendFeedback(Component.literal("§e/gemini config <key> §7- Set your Google AI API Key."));
+								source.sendFeedback(Component.literal("§e/gemini clear §7- Delete conversation history (fix hallucinations)."));
+								source.sendFeedback(Component.literal("§e/gemini model <name> §7- Switch AI Model."));
+								source.sendFeedback(Component.literal("§e/gemini help §7- Show this command list."));
+								source.sendFeedback(Component.literal("§bUsage: §fSimply type §b@gemini §e<your question> §fin chat."));
+								source.sendFeedback(Component.literal("§b§m                                "));
 								return 1;
 							})
 					)
@@ -100,14 +100,13 @@ public class AskGeminiClient implements ClientModInitializer {
 		// Register Chat Listener
 		ClientSendMessageEvents.ALLOW_CHAT.register((message) -> {
 			if (message.startsWith("@Gemini ") || message.startsWith("@gemini ") || message.startsWith("@GEMINI ")) {
-				MinecraftClient client = MinecraftClient.getInstance();
+				Minecraft client = Minecraft.getInstance();
 
 				// Check if API Key exists
 				if (!ConfigManager.hasKey()) {
                     if (client.player != null) {
-                        client.player.sendMessage(
-                                Text.of("§c[AskGemini] Error: API Key not configured. Use: /gemini config <YOUR_API_KEY>"),
-                                false
+                        client.player.sendSystemMessage(
+                                Component.literal("§c[AskGemini] Error: API Key not configured. Use: /gemini config <YOUR_API_KEY>")
                         );
                     }
                     return false;
@@ -118,11 +117,11 @@ public class AskGeminiClient implements ClientModInitializer {
                     String playerName = client.player.getName().getString();
 					String rawPrefix = message.substring(0, 7);
 					String content = message.substring(7);
-					Text userChatEntry = Text.of("<" + playerName + "> §b" + rawPrefix + "§f" + content);
-					client.inGameHud.getChatHud().addMessage(userChatEntry);
+					Component userChatEntry = Component.literal("<" + playerName + "> §b" + rawPrefix + "§f" + content);
+					client.gui.hud.getChat().addClientSystemMessage(userChatEntry);
 
 					// Visual "Thinking..." feedback
-					client.player.sendMessage(Text.of("§7§o[Gemini] Thinking..."), false);
+					client.player.sendSystemMessage(Component.literal("§7§o[Gemini] Thinking..."));
                 }
 
 				String question = message.substring(8);
@@ -132,9 +131,8 @@ public class AskGeminiClient implements ClientModInitializer {
 					// Asynchronous task
 					client.execute(() -> {
 						if (client.player != null) {
-							client.player.sendMessage(
-									Text.of("§7§o[Gemini] Still thinking..."),
-									false
+							client.player.sendSystemMessage(
+									Component.literal("§7§o[Gemini] Still thinking...")
 							);
 						}
 					});
@@ -181,10 +179,10 @@ public class AskGeminiClient implements ClientModInitializer {
 
                                     for (String visualLine : wrappedLines) {
                                         if (isFirstLine) {
-                                            client.player.sendMessage(Text.of(prefixColor + "[Gemini] " + textColor + visualLine), false);
+                                            client.player.sendSystemMessage(Component.literal(prefixColor + "[Gemini] " + textColor + visualLine));
                                             isFirstLine = false;
                                         } else {
-                                            client.player.sendMessage(Text.of(textColor + " " + visualLine), false);
+                                            client.player.sendSystemMessage(Component.literal(textColor + " " + visualLine));
                                         }
                                     }
                                 }

@@ -1,5 +1,5 @@
 plugins {
-	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 	id 'maven-publish'
 }
 
@@ -25,11 +25,10 @@ loom {
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
-	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 
 	// Fabric API
-	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 }
 
 processResources {
@@ -40,14 +39,14 @@ processResources {
 }
 
 tasks.withType(JavaCompile).configureEach {
-	options.release = 21
+	options.release = 25
 	options.encoding = "UTF-8"
 }
 
 java {
 	withSourcesJar()
 	toolchain {
-		languageVersion = JavaLanguageVersion.of(21)
+		languageVersion = JavaLanguageVersion.of(25)
 	}
 }
 
@@ -90,22 +89,4 @@ publishing {
 		// The repositories here will be used for publishing your artifact, not for
 		// retrieving dependencies.
 	}
-}
-
-// Copy external mods to the run/mods directory before running the client in the development environment
-tasks.register('copyExternalMods', Copy) {
-	def externalModsDir = layout.projectDirectory.dir("external-mods")
-
-	from(externalModsDir)
-	include("**/*.jar")
-	into(layout.projectDirectory.dir("run/mods"))
-
-	onlyIf {
-		externalModsDir.asFile.exists() && externalModsDir.asFile.listFiles()?.any { it.name.endsWith('.jar') }
-	}
-}
-
-// Guarantee that external mods are copied before running the client
-tasks.named('runClient').configure {
-	dependsOn(copyExternalMods)
 }

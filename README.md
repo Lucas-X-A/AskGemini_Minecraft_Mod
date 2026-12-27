@@ -1,9 +1,9 @@
 # AskGemini
 
-![Java](https://img.shields.io/badge/Java-21-orange)
+![Java](https://img.shields.io/badge/Java-25-orange)
 ![Fabric](https://img.shields.io/badge/Loader-Fabric-box)
 ![License](https://img.shields.io/badge/License-GPLv3-blue)
-![Version](https://img.shields.io/badge/Minecraft-1.21.x-brightgreen)
+![Version](https://img.shields.io/badge/Minecraft-26.x-brightgreen)
 [![Modrinth](https://img.shields.io/badge/Modrinth-Download-success?logo=modrinth)](https://modrinth.com/mod/askgemini)
 [![CurseForge](https://img.shields.io/badge/CurseForge-Download-orange?logo=curseforge)](https://www.curseforge.com/minecraft/mc-mods/askgemini)
 
@@ -27,7 +27,7 @@ It allows players to ask questions, get crafting recipes, building tips, or just
 
 1.  **Prerequisites:**
     * Make sure you have [Minecraft Java Edition](https://www.minecraft.net/) installed.
-    * Install the [Fabric Loader](https://fabricmc.net/use/) for Minecraft **1.21.11**.
+    * Install the [Fabric Loader](https://fabricmc.net/use/) for Minecraft **26.4**.
     * Download the [Fabric API](https://modrinth.com/mod/fabric-api) mod (required).
 
 2.  **Download AskGemini:**
