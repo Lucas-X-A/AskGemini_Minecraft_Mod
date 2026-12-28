@@ -1,0 +1,138 @@
+name: Release
+
+# Manual-only release workflow: never runs automatically on push or PR.
+on:
+  workflow_dispatch:
+    inputs:
+      release_type:
+        description: 'Release channel'
+        type: choice
+        default: 'stable'
+        options:
+          - stable
+          - beta
+          - alpha
+      changelog:
+        description: 'Release notes (Markdown). Leave blank to use CHANGELOG.md'
+        type: string
+        required: false
+        default: ''
+      publish_modrinth:
+        description: 'Publish all Minecraft versions to Modrinth'
+        type: boolean
+        default: true
+      publish_curseforge:
+        description: 'Publish all Minecraft versions to CurseForge'
+        type: boolean
+        default: true
+      publish_github:
+        description: 'Create GitHub Release with all version JARs'
+        type: boolean
+        default: true
+      dry_run:
+        description: 'Dry run (validate everything without uploading or creating a release)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v7
+
+      - name: Setup JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Build all Minecraft versions
+        run: ./gradlew chiseledClean chiseledBuild --stacktrace
+
+      - name: Upload built JARs as workflow artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: AskGemini-Release-${{ github.run_id }}
+          path: build/libs/*.jar
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Publish to Modrinth
+        if: ${{ inputs.publish_modrinth }}
+        env:
+          RELEASE_TYPE: ${{ inputs.release_type }}
+          RELEASE_CHANGELOG: ${{ inputs.changelog }}
+          PUBLISH_DRY_RUN: ${{ inputs.dry_run }}
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        run: |
+          if [ "$PUBLISH_DRY_RUN" != "true" ] && [ -z "$MODRINTH_TOKEN" ]; then
+            echo "::error::Missing MODRINTH_TOKEN repository secret."
+            exit 1
+          fi
+          ./gradlew chiseledPublishModrinth --stacktrace
+
+      - name: Publish to CurseForge
+        if: ${{ inputs.publish_curseforge }}
+        env:
+          RELEASE_TYPE: ${{ inputs.release_type }}
+          RELEASE_CHANGELOG: ${{ inputs.changelog }}
+          PUBLISH_DRY_RUN: ${{ inputs.dry_run }}
+          CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+        run: |
+          if [ "$PUBLISH_DRY_RUN" != "true" ] && [ -z "$CURSEFORGE_TOKEN" ]; then
+            echo "::error::Missing CURSEFORGE_TOKEN repository secret."
+            exit 1
+          fi
+          ./gradlew chiseledPublishCurseforge --stacktrace
+
+      - name: Create GitHub Release
+        if: ${{ inputs.publish_github }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
+          RELEASE_CHANGELOG: ${{ inputs.changelog }}
+          PUBLISH_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          MOD_VERSION=$(grep '^mod_version=' gradle.properties | cut -d'=' -f2 | tr -d '\r')
+          TAG="v${MOD_VERSION}"
+          TITLE="AskGemini ${MOD_VERSION}"
+
+          if [ "$PUBLISH_DRY_RUN" = "true" ]; then
+            echo "[DRY RUN] Would create GitHub Release: tag=${TAG}, title='${TITLE}', type=${RELEASE_TYPE}, target=${GITHUB_REF_NAME}"
+            ls -lh build/libs/*.jar
+            exit 0
+          fi
+
+          EXTRA_ARGS=()
+          if [ "$RELEASE_TYPE" != "stable" ]; then
+            EXTRA_ARGS+=(--prerelease)
+          fi
+
+          if [ -n "$RELEASE_CHANGELOG" ]; then
+            gh release create "$TAG" build/libs/*.jar \
+              --target "$GITHUB_REF_NAME" \
+              --title "$TITLE" \
+              --notes "$RELEASE_CHANGELOG" \
+              "${EXTRA_ARGS[@]}"
+          else
+            gh release create "$TAG" build/libs/*.jar \
+              --target "$GITHUB_REF_NAME" \
+              --title "$TITLE" \
+              --notes-file CHANGELOG.md \
+              "${EXTRA_ARGS[@]}"
+          fi

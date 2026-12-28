@@ -1,9 +1,9 @@
 # AskGemini
 
-![Java](https://img.shields.io/badge/Java-25-orange)
+![Java](https://img.shields.io/badge/Java-21%20%7C%2025-orange)
 ![Fabric](https://img.shields.io/badge/Loader-Fabric-box)
 ![License](https://img.shields.io/badge/License-GPLv3-blue)
-![Version](https://img.shields.io/badge/Minecraft-26.x-brightgreen)
+![Version](https://img.shields.io/badge/Minecraft-1.21.11%20%7C%2026.4-brightgreen)
 [![Modrinth](https://img.shields.io/badge/Modrinth-Download-success?logo=modrinth)](https://modrinth.com/mod/askgemini)
 [![CurseForge](https://img.shields.io/badge/CurseForge-Download-orange?logo=curseforge)](https://www.curseforge.com/minecraft/mc-mods/askgemini)
 
@@ -27,7 +27,7 @@ It allows players to ask questions, get crafting recipes, building tips, or just
 
 1.  **Prerequisites:**
     * Make sure you have [Minecraft Java Edition](https://www.minecraft.net/) installed.
-    * Install the [Fabric Loader](https://fabricmc.net/use/) for Minecraft **26.4**.
+    * Install the [Fabric Loader](https://fabricmc.net/use/) for Minecraft **1.21.11** (Java 21) or **26.4** (Java 25).
     * Download the [Fabric API](https://modrinth.com/mod/fabric-api) mod (required).
 
 2.  **Download AskGemini:**
@@ -91,18 +91,19 @@ If you want to contribute or modify the mod, follow these steps:
     cd AskGemini
     ```
 
-2.  **Build the project:**
+2.  **Build the project (all supported Minecraft versions via Stonecutter):**
     * **Linux/macOS:**
         ```bash
-        ./gradlew build
+        ./gradlew chiseledBuild
         ```
     * **Windows:**
         ```powershell
-        .\gradlew build
+        .\gradlew chiseledBuild
         ```
+    * *(Optional: run a single Minecraft client version with `./gradlew :26.4:runClient` or `./gradlew :1.21.11:runClient`)*
 
-3.  **Locate the artifact:**
-    The compiled `.jar` file will be located in `build/libs/`.
+3.  **Locate the artifacts:**
+    The compiled `.jar` files for every supported Minecraft version will be collected in `build/libs/`.
 
 ## 📜 License
 

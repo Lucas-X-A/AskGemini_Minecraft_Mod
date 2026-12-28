@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout sources
         uses: actions/checkout@v7
@@ -32,8 +32,8 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
-      - name: Build
-        run: ./gradlew build --stacktrace
+      - name: Build all Minecraft versions
+        run: ./gradlew chiseledBuild --stacktrace
 
       - name: Capture build artifacts
         uses: actions/upload-artifact@v7
