@@ -20,16 +20,16 @@ public class ConfigManager {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path CONFIG_DIR = FabricLoader.getInstance().getConfigDir();
     private static final Path CONFIG_PATH = CONFIG_DIR.resolve("askgemini.json");
-    private static final String DEFAULT_MODEL = "gemini-helium";
+    private static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
     private static final GeminiIntegration.ThinkingLevel DEFAULT_THINKING_LEVEL =
             GeminiIntegration.ThinkingLevel.AUTO;
 
     // Automatically upgrade deprecated or shut-down model IDs found in existing configs.
     private static final Map<String, String> DEPRECATED_MODEL_MIGRATIONS = Map.of(
-            "gemini-2.5-flash", "gemini-helium",
+            "gemini-2.5-flash", "gemini-3.5-flash-lite",
             "gemini-2.5-flash-lite", "gemini-3.5-flash-lite",
             "gemini-2.5-pro", "gemini-helium",
-            "gemini-3-flash-preview", "gemini-helium",
+            "gemini-3-flash-preview", "gemini-3.5-flash-lite",
             "gemini-3-pro-preview", "gemini-4-neon",
             "gemini-3.1-flash-lite-preview", "gemini-3.5-flash-lite",
             "gemini-4-argon", "gemini-4-carbon"

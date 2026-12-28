@@ -38,8 +38,8 @@ public class AskGeminiClient implements ClientModInitializer {
     });
 
     private static final SuggestionProvider<FabricClientCommandSource> MODEL_SUGGESTIONS = (context, builder) -> {
-        builder.suggest("gemini-helium", Component.literal("§bRecommended all-rounder: §7Best-in-class intelligence and speed, 5 thinking levels (Free & Paid)."));
-        builder.suggest("gemini-3.5-flash-lite", Component.literal("§bFastest & lightest: §7Ultra-low latency and cost for quick chat (Free & Paid)."));
+        builder.suggest("gemini-3.5-flash-lite", Component.literal("§bFastest & recommended (Default): §7Ultra-low latency and high throughput for quick chat (Free & Paid)."));
+        builder.suggest("gemini-helium", Component.literal("§bSmarter all-rounder: §7Best-in-class intelligence with 5 thinking levels; slower on Free tier (Free & Paid)."));
         builder.suggest("gemini-4-neon", Component.literal("§bFrontier reasoning: §7Deeper intelligence with fast completion. §c§l[REQUIRES PAID API KEY]"));
         builder.suggest("gemini-4-carbon", Component.literal("§bStrongest reasoning: §7Maximum depth for the hardest problems. §c§l[REQUIRES PAID API KEY]"));
         return builder.buildFuture();
@@ -213,13 +213,15 @@ public class AskGeminiClient implements ClientModInitializer {
                 client.player.sendSystemMessage(Component.literal("§7§o[Gemini] Thinking..."));
             }
 
-            ScheduledFuture<?> slowResponseTask = SCHEDULER.schedule(() ->
-                    // Marshal chat updates back to the Minecraft render thread.
-                    client.execute(() -> {
-                        if (client.player != null) {
-                            client.player.sendSystemMessage(Component.literal("§7§o[Gemini] Still thinking..."));
-                        }
-                    }), SLOW_RESPONSE_DELAY_SECONDS, TimeUnit.SECONDS);
+            ScheduledFuture<?> slowResponseTask = SCHEDULER.schedule(() -> {
+                LOGGER.debug("Still waiting for Gemini response ({}s elapsed)...", SLOW_RESPONSE_DELAY_SECONDS);
+                // Marshal chat updates back to the Minecraft render thread.
+                client.execute(() -> {
+                    if (client.player != null) {
+                        client.player.sendSystemMessage(Component.literal("§7§o[Gemini] Still thinking..."));
+                    }
+                });
+            }, SLOW_RESPONSE_DELAY_SECONDS, TimeUnit.SECONDS);
 
             GeminiIntegration.askGemini(
                     question, ConfigManager.getApiKey(), ConfigManager.getModel(), ConfigManager.getThinkingLevel())

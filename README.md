@@ -16,7 +16,7 @@ It allows players to ask questions, get crafting recipes, building tips, or just
 ## 🚀 Features
 
 * **🧠 Contextual Conversation:** The AI remembers your chat history. You can ask follow-up questions (e.g., *"How do I craft that?"*) without repeating yourself.
-* **💬 In-Game AI Chat:** Seamlessly talk to the latest Google Gemini models (Gemini Helium, Gemini 3.5 Flash-Lite, Gemini Neon, and Gemini Carbon) directly from the chat HUD.
+* **💬 In-Game AI Chat:** Seamlessly talk to the latest Google Gemini models (Gemini 3.5 Flash-Lite, Gemini Helium, Gemini Neon, and Gemini Carbon) directly from the chat HUD.
 * **⚡ Zero Lag:** All requests are processed asynchronously. The game **never freezes** while waiting for a response.
 * **🎨 Rich Text Support:** Automatically converts Markdown (Bold, Italic, Code Blocks) from the AI into Minecraft's legacy color formatting.
 * **🔒 Secure & Private:**  API Keys are stored locally using Base64 encoding.
@@ -59,7 +59,7 @@ To use the mod, you need a free Google Gemini API Key.
 | :--- | :--- |
 | `/gemini config <API_KEY>` | Sets your Google Gemini API Key. (Required once). |
 | `/gemini clear` | **Clears the conversation history.** Use this if you want to start a new topic or if the AI gets confused. |
-| `/gemini model <modelId>` | Switches the active Gemini model (`gemini-helium`, `gemini-3.5-flash-lite`, `gemini-4-neon`, `gemini-4-carbon`). |
+| `/gemini model <modelId>` | Switches the active Gemini model (`gemini-3.5-flash-lite`, `gemini-helium`, `gemini-4-neon`, `gemini-4-carbon`). |
 | `/gemini thinking <level>` | Sets the reasoning depth (`auto`, `minimal`, `low`, `medium`, `high`, `xhigh`, depending on the active model). |
 | `/gemini help` | Displays the list of available commands and usage instructions in-game. |
 

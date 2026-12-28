@@ -16,6 +16,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
 public class GeminiIntegration {
@@ -75,9 +77,11 @@ public class GeminiIntegration {
 
     private static final String API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models/";
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(15);
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(60);
+    private static final Duration REQUEST_TIMEOUT = Duration.ofMinutes(2);
     private static final int MAX_HISTORY_SIZE = 20;
     private static final int DEFAULT_MAX_OUTPUT_TOKENS = 8192;
+    private static final int MAX_LOG_BODY_CHARS = 500;
+    private static final AtomicLong REQUEST_COUNTER = new AtomicLong();
 
     private static final List<ThinkingLevel> ALL_LEVELS =
             List.of(ThinkingLevel.MINIMAL, ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH, ThinkingLevel.XHIGH);
@@ -143,34 +147,66 @@ public class GeminiIntegration {
     public static CompletableFuture<GeminiResponse> askGemini(
             String question, String apiKey, String modelId, ThinkingLevel thinkingLevel) {
         if (modelId == null || !MODEL_ID_PATTERN.matcher(modelId).matches()) {
+            AskGeminiClient.LOGGER.warn("Rejected invalid model ID: '{}'", modelId);
             return CompletableFuture.completedFuture(
                     new GeminiResponse(Status.ERROR, "Error: Invalid model ID."));
         }
 
+        long requestId = REQUEST_COUNTER.incrementAndGet();
+        long startNanos = System.nanoTime();
+        String endpointUrl = API_BASE_URL + modelId + ":generateContent";
+
         JsonObject userMessage = createMessage("user", question);
         JsonArray contents = appendUserMessageAndSnapshot(userMessage);
-        JsonObject jsonBody = buildRequestBody(contents, modelId, thinkingLevel);
+        ThinkingLevel effectiveLevel = resolveThinkingLevel(modelId, thinkingLevel);
+        int maxOutputTokens = (effectiveLevel != null) ? effectiveLevel.maxOutputTokens() : DEFAULT_MAX_OUTPUT_TOKENS;
+        JsonObject jsonBody = buildRequestBody(contents, effectiveLevel, maxOutputTokens);
+        String payload = jsonBody.toString();
+
+        AskGeminiClient.LOGGER.debug(
+                "[Request #{}] POST {} | model={} | thinking={} (requested={}) | maxOutputTokens={} | historyMessages={} | payloadChars={}",
+                requestId,
+                endpointUrl,
+                modelId,
+                (effectiveLevel != null) ? effectiveLevel.apiValue() : "default",
+                (thinkingLevel != null) ? thinkingLevel.configName() : "auto",
+                maxOutputTokens,
+                contents.size(),
+                payload.length());
 
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(API_BASE_URL + modelId + ":generateContent"))
+                .uri(URI.create(endpointUrl))
                 .timeout(REQUEST_TIMEOUT)
                 .header("Content-Type", "application/json")
                 .header("x-goog-api-key", apiKey)
-                .POST(HttpRequest.BodyPublishers.ofString(jsonBody.toString()))
+                .POST(HttpRequest.BodyPublishers.ofString(payload))
                 .build();
 
         return HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofString())
                 .thenApply(response -> {
+                    long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
                     int status = response.statusCode();
+                    String body = response.body();
+                    AskGeminiClient.LOGGER.debug(
+                            "[Request #{}] HTTP {} ({}) in {} ms | responseChars={}",
+                            requestId, status, response.version(), elapsedMs, body.length());
+
                     if (status == 200) {
-                        return handleSuccessResponse(response.body(), userMessage);
+                        return handleSuccessResponse(requestId, body, userMessage);
                     }
                     rollbackHistory(userMessage);
-                    return handleErrorResponse(status, response.body(), modelId);
+                    AskGeminiClient.LOGGER.warn(
+                            "[Request #{}] Error response HTTP {}: {}",
+                            requestId, status, truncateForLog(body));
+                    return handleErrorResponse(status, body, modelId);
                 })
                 .exceptionally(e -> {
+                    long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
                     rollbackHistory(userMessage);
                     Throwable cause = (e.getCause() != null) ? e.getCause() : e;
+                    AskGeminiClient.LOGGER.error(
+                            "[Request #{}] Request failed after {} ms ({}: {})",
+                            requestId, elapsedMs, cause.getClass().getName(), cause.getMessage(), cause);
                     return new GeminiResponse(Status.ERROR, "Connection Error: " + cause.getMessage());
                 });
     }
@@ -233,17 +269,14 @@ public class GeminiIntegration {
         }
     }
 
-    private static JsonObject buildRequestBody(JsonArray contents, String modelId, ThinkingLevel requestedLevel) {
+    private static JsonObject buildRequestBody(JsonArray contents, ThinkingLevel effectiveLevel, int maxOutputTokens) {
         JsonObject jsonBody = new JsonObject();
         jsonBody.add("system_instruction", SYSTEM_INSTRUCTION_OBJECT);
         jsonBody.add("contents", contents);
         jsonBody.add("safetySettings", SAFETY_SETTINGS);
 
-        ThinkingLevel effectiveLevel = resolveThinkingLevel(modelId, requestedLevel);
-
         JsonObject generationConfig = new JsonObject();
         // maxOutputTokens includes thinking tokens on Gemini 3/4, so scale it with reasoning depth.
-        int maxOutputTokens = (effectiveLevel != null) ? effectiveLevel.maxOutputTokens() : DEFAULT_MAX_OUTPUT_TOKENS;
         generationConfig.addProperty("maxOutputTokens", maxOutputTokens);
 
         if (effectiveLevel != null && effectiveLevel.apiValue() != null) {
@@ -256,21 +289,25 @@ public class GeminiIntegration {
         return jsonBody;
     }
 
-    private static GeminiResponse handleSuccessResponse(String body, JsonObject userMessage) {
+    private static GeminiResponse handleSuccessResponse(long requestId, String body, JsonObject userMessage) {
         try {
             JsonObject responseJson = JsonParser.parseString(body).getAsJsonObject();
 
             if (!responseJson.has("candidates") || responseJson.getAsJsonArray("candidates").isEmpty()) {
                 rollbackHistory(userMessage);
+                AskGeminiClient.LOGGER.warn("[Request #{}] Empty candidates in response: {}", requestId, truncateForLog(body));
                 return new GeminiResponse(Status.ERROR, "Error: No response from AI.");
             }
 
             JsonObject candidate = responseJson.getAsJsonArray("candidates").get(0).getAsJsonObject();
+            String finishReason = candidate.has("finishReason")
+                    ? candidate.get("finishReason").getAsString()
+                    : "UNKNOWN";
+
             if (!candidate.has("content")) {
                 rollbackHistory(userMessage);
-                String finishReason = candidate.has("finishReason")
-                        ? candidate.get("finishReason").getAsString()
-                        : "UNKNOWN";
+                AskGeminiClient.LOGGER.warn("[Request #{}] Candidate blocked (finishReason={}): {}",
+                        requestId, finishReason, truncateForLog(body));
                 return new GeminiResponse(Status.ERROR, "Error: Message blocked (" + finishReason + ")");
             }
 
@@ -280,11 +317,37 @@ public class GeminiIntegration {
             }
 
             String visualText = extractTextForDisplay(contentObj);
+            logUsageMetadata(requestId, finishReason, responseJson, visualText.length());
             return new GeminiResponse(Status.OK, convertMarkdownToMinecraft(visualText));
         } catch (Exception e) {
             rollbackHistory(userMessage);
+            AskGeminiClient.LOGGER.error("[Request #{}] Failed to parse AI response: {}", requestId, truncateForLog(body), e);
             return new GeminiResponse(Status.ERROR, "Error parsing AI response: " + e.getMessage());
         }
+    }
+
+    private static void logUsageMetadata(long requestId, String finishReason, JsonObject responseJson, int outputChars) {
+        if (responseJson.has("usageMetadata") && responseJson.get("usageMetadata").isJsonObject()) {
+            JsonObject usage = responseJson.getAsJsonObject("usageMetadata");
+            AskGeminiClient.LOGGER.debug(
+                    "[Request #{}] Completed | finishReason={} | outputChars={} | usage={}",
+                    requestId, finishReason, outputChars, usage);
+        } else {
+            AskGeminiClient.LOGGER.debug(
+                    "[Request #{}] Completed | finishReason={} | outputChars={}",
+                    requestId, finishReason, outputChars);
+        }
+    }
+
+    private static String truncateForLog(String text) {
+        if (text == null) {
+            return "";
+        }
+        String singleLine = text.replace('\r', ' ').replace('\n', ' ').trim();
+        if (singleLine.length() <= MAX_LOG_BODY_CHARS) {
+            return singleLine;
+        }
+        return singleLine.substring(0, MAX_LOG_BODY_CHARS) + "...";
     }
 
     private static GeminiResponse handleErrorResponse(int status, String body, String modelId) {
