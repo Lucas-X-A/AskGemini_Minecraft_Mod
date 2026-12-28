@@ -1,9 +1,9 @@
 # AskGemini
 
-![Java](https://img.shields.io/badge/Java-21%20%7C%2025-orange)
+![Java](https://img.shields.io/badge/Java-17%20%7C%2021%20%7C%2025-orange)
 ![Fabric](https://img.shields.io/badge/Loader-Fabric-box)
 ![License](https://img.shields.io/badge/License-GPLv3-blue)
-![Version](https://img.shields.io/badge/Minecraft-1.21.11%20%7C%2026.4-brightgreen)
+![Version](https://img.shields.io/badge/Minecraft-1.20.1%20%7C%201.21.x%20%7C%2026.x-brightgreen)
 [![Modrinth](https://img.shields.io/badge/Modrinth-Download-success?logo=modrinth)](https://modrinth.com/mod/askgemini)
 [![CurseForge](https://img.shields.io/badge/CurseForge-Download-orange?logo=curseforge)](https://www.curseforge.com/minecraft/mc-mods/askgemini)
 
@@ -27,7 +27,7 @@ It allows players to ask questions, get crafting recipes, building tips, or just
 
 1.  **Prerequisites:**
     * Make sure you have [Minecraft Java Edition](https://www.minecraft.net/) installed.
-    * Install the [Fabric Loader](https://fabricmc.net/use/) for Minecraft **1.21.11** (Java 21) or **26.4** (Java 25).
+    * Install the [Fabric Loader](https://fabricmc.net/use/) for Minecraft **1.20.1** (Java 17), **1.21.1 / 1.21.11** (Java 21), or **26.3 / 26.4 / 26.4.1** (Java 25).
     * Download the [Fabric API](https://modrinth.com/mod/fabric-api) mod (required).
 
 2.  **Download AskGemini:**
@@ -100,7 +100,7 @@ If you want to contribute or modify the mod, follow these steps:
         ```powershell
         .\gradlew chiseledBuild
         ```
-    * *(Optional: run a single Minecraft client version with `./gradlew :26.4:runClient` or `./gradlew :1.21.11:runClient`)*
+    * *(Optional: run a single Minecraft client version with `./gradlew :26.4:runClient`, `./gradlew :26.3:runClient`, `./gradlew :1.21.11:runClient`, `./gradlew :1.21.1:runClient`, or `./gradlew :1.20.1:runClient`)*
 
 3.  **Locate the artifacts:**
     The compiled `.jar` files for every supported Minecraft version will be collected in `build/libs/`.

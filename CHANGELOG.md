@@ -3,7 +3,7 @@
 ## 1.3.0
 
 ### Highlights
-- **Minecraft 26.4 & 1.21.11 unified support:** Multi-version Fabric build supporting both Minecraft `26.4` (Java 25, unobfuscated) and `1.21.11` (Java 21) from a single codebase.
+- **Multi-version unified support:** Single Fabric codebase building for Minecraft `1.20.1` (Java 17), `1.21.1` & `1.21.11` (Java 21), and `26.3` & `26.4 / 26.4.1` (Java 25, unobfuscated).
 - **Updated Gemini models:** Replaced deprecated Gemini 2.5 / 3 preview models with `gemini-3.5-flash-lite` (new default), `gemini-helium`, `gemini-4-neon`, and `gemini-4-carbon`, with automatic migration for existing configs.
 - **Configurable thinking levels:** Added `/gemini thinking <level>` supporting `auto`, `minimal`, `low`, `medium`, `high`, and `xhigh` with per-model validation, clamping, and scaled `maxOutputTokens`.
 

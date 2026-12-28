@@ -248,9 +248,9 @@ public class GeminiIntegration {
         synchronized (conversationHistory) {
             conversationHistory.add(userMessage);
             while (conversationHistory.size() > MAX_HISTORY_SIZE) {
-                conversationHistory.removeFirst();
+                conversationHistory.remove(0);
                 if (!conversationHistory.isEmpty()) {
-                    conversationHistory.removeFirst();
+                    conversationHistory.remove(0);
                 }
             }
             for (JsonObject msg : conversationHistory) {

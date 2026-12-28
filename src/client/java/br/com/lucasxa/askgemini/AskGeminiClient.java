@@ -7,7 +7,7 @@ import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
-//? if >=26.4 {
+//? if >=26.1 {
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 //?} else {
 /*import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;*/
@@ -232,7 +232,7 @@ public class AskGeminiClient implements ClientModInitializer {
     }
 
     private static LiteralArgumentBuilder<FabricClientCommandSource> literal(String name) {
-        //? if >=26.4 {
+        //? if >=26.1 {
         return ClientCommands.literal(name);
         //?} else {
         /*return ClientCommandManager.literal(name);*/
@@ -240,7 +240,7 @@ public class AskGeminiClient implements ClientModInitializer {
     }
 
     private static <T> RequiredArgumentBuilder<FabricClientCommandSource, T> argument(String name, ArgumentType<T> type) {
-        //? if >=26.4 {
+        //? if >=26.1 {
         return ClientCommands.argument(name, type);
         //?} else {
         /*return ClientCommandManager.argument(name, type);*/
@@ -248,7 +248,7 @@ public class AskGeminiClient implements ClientModInitializer {
     }
 
     private static void addLocalChatMessage(Minecraft client, Component message) {
-        //? if >=26.4 {
+        //? if >=26.3 {
         client.gui.hud.getChat().addClientSystemMessage(message);
         //?} else {
         /*client.gui.getChat().addMessage(message);*/
@@ -259,7 +259,7 @@ public class AskGeminiClient implements ClientModInitializer {
         if (client.player == null) {
             return;
         }
-        //? if >=26.4 {
+        //? if >=26.3 {
         client.player.sendSystemMessage(message);
         //?} else {
         /*client.player.displayClientMessage(message, false);*/

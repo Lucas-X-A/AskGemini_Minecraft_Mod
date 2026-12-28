@@ -17,6 +17,10 @@ val archivesBaseName = property("archives_base_name").toString()
 val loaderVersion = property("loader_version").toString()
 val minLoaderVersion = property("min_loader_version").toString()
 val minecraftRange = property("minecraft_range").toString()
+val publishMcVersions = property("publish_mc_versions").toString()
+    .split(",")
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
 val fabricApiVersion = property("fabric_api_version").toString()
 val modrinthId = property("modrinth_id").toString()
 val curseforgeId = property("curseforge_id").toString()
@@ -117,7 +121,7 @@ tasks.register<Copy>("buildAndCollect") {
 
 extensions.configure<ModPublishExtension> {
     file.set(outputJarTask.flatMap { it.archiveFile })
-    displayName.set("AskGemini ${modVersionBase} (MC ${mcVersion} - Fabric)")
+    displayName.set("AskGemini ${modVersionBase} (MC ${publishMcVersions.joinToString("/")} - Fabric)")
     version.set(project.version.toString())
     type.set(ReleaseType.of(providers.environmentVariable("RELEASE_TYPE").orElse("stable").get()))
     changelog.set(
@@ -141,7 +145,7 @@ extensions.configure<ModPublishExtension> {
     modrinth {
         projectId.set(modrinthId)
         accessToken.set(providers.environmentVariable("MODRINTH_TOKEN"))
-        minecraftVersions.add(mcVersion)
+        minecraftVersions.addAll(publishMcVersions)
         requires("fabric-api")
     }
 
@@ -149,7 +153,7 @@ extensions.configure<ModPublishExtension> {
         projectId.set(curseforgeId)
         projectSlug.set("askgemini")
         accessToken.set(providers.environmentVariable("CURSEFORGE_TOKEN"))
-        minecraftVersions.add(mcVersion)
+        minecraftVersions.addAll(publishMcVersions)
         javaVersions.add(JavaVersion.toVersion(javaVersion))
         client.set(true)
         server.set(false)
