@@ -1,10 +1,17 @@
 package br.com.lucasxa.askgemini;
 
+import com.mojang.brigadier.arguments.ArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+//? if >=26.4 {
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
+//?} else {
+/*import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;*/
+//?}
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.minecraft.client.Minecraft;
@@ -74,9 +81,9 @@ public class AskGeminiClient implements ClientModInitializer {
 
     private void registerCommands() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
-                dispatcher.register(ClientCommands.literal("gemini")
-                        .then(ClientCommands.literal("config")
-                                .then(ClientCommands.argument("key", StringArgumentType.greedyString())
+                dispatcher.register(literal("gemini")
+                        .then(literal("config")
+                                .then(argument("key", StringArgumentType.greedyString())
                                         .executes(context -> {
                                             String newKey = StringArgumentType.getString(context, "key");
                                             ConfigManager.setApiKey(newKey);
@@ -86,7 +93,7 @@ public class AskGeminiClient implements ClientModInitializer {
                                         })
                                 )
                         )
-                        .then(ClientCommands.literal("clear")
+                        .then(literal("clear")
                                 .executes(context -> {
                                     GeminiIntegration.clearHistory();
                                     context.getSource().sendFeedback(
@@ -94,8 +101,8 @@ public class AskGeminiClient implements ClientModInitializer {
                                     return 1;
                                 })
                         )
-                        .then(ClientCommands.literal("model")
-                                .then(ClientCommands.argument("modelId", StringArgumentType.string())
+                        .then(literal("model")
+                                .then(argument("modelId", StringArgumentType.string())
                                         .suggests(MODEL_SUGGESTIONS)
                                         .executes(context -> {
                                             String newModel = StringArgumentType.getString(context, "modelId");
@@ -121,8 +128,8 @@ public class AskGeminiClient implements ClientModInitializer {
                                         })
                                 )
                         )
-                        .then(ClientCommands.literal("thinking")
-                                .then(ClientCommands.argument("level", StringArgumentType.word())
+                        .then(literal("thinking")
+                                .then(argument("level", StringArgumentType.word())
                                         .suggests(THINKING_SUGGESTIONS)
                                         .executes(context -> {
                                             String rawLevel = StringArgumentType.getString(context, "level");
@@ -158,7 +165,7 @@ public class AskGeminiClient implements ClientModInitializer {
                                         })
                                 )
                         )
-                        .then(ClientCommands.literal("help")
+                        .then(literal("help")
                                 .executes(context -> {
                                     var source = context.getSource();
                                     source.sendFeedback(Component.literal("§b§m      §r §bAskGemini Help §r§b§m      "));
@@ -185,21 +192,13 @@ public class AskGeminiClient implements ClientModInitializer {
             Minecraft client = Minecraft.getInstance();
 
             if (!ConfigManager.hasKey()) {
-                if (client.player != null) {
-                    client.player.sendSystemMessage(
-                            Component.literal("§c[AskGemini] Error: API Key not configured. Use: /gemini config <YOUR_API_KEY>")
-                    );
-                }
+                sendChatMessage(client, Component.literal("§c[AskGemini] Error: API Key not configured. Use: /gemini config <YOUR_API_KEY>"));
                 return false;
             }
 
             String question = message.substring(PREFIX_DISPLAY_LENGTH + 1).trim();
             if (question.isEmpty()) {
-                if (client.player != null) {
-                    client.player.sendSystemMessage(
-                            Component.literal("§c[AskGemini] Error: Please provide a question after @gemini.")
-                    );
-                }
+                sendChatMessage(client, Component.literal("§c[AskGemini] Error: Please provide a question after @gemini."));
                 // Prevent the message from being sent to the multiplayer server.
                 return false;
             }
@@ -209,18 +208,14 @@ public class AskGeminiClient implements ClientModInitializer {
                 String rawPrefix = message.substring(0, PREFIX_DISPLAY_LENGTH);
                 String content = message.substring(PREFIX_DISPLAY_LENGTH);
                 Component userChatEntry = Component.literal("<" + playerName + "> §b" + rawPrefix + "§f" + content);
-                client.gui.hud.getChat().addClientSystemMessage(userChatEntry);
-                client.player.sendSystemMessage(Component.literal("§7§o[Gemini] Thinking..."));
+                addLocalChatMessage(client, userChatEntry);
+                sendChatMessage(client, Component.literal("§7§o[Gemini] Thinking..."));
             }
 
             ScheduledFuture<?> slowResponseTask = SCHEDULER.schedule(() -> {
                 LOGGER.debug("Still waiting for Gemini response ({}s elapsed)...", SLOW_RESPONSE_DELAY_SECONDS);
                 // Marshal chat updates back to the Minecraft render thread.
-                client.execute(() -> {
-                    if (client.player != null) {
-                        client.player.sendSystemMessage(Component.literal("§7§o[Gemini] Still thinking..."));
-                    }
-                });
+                client.execute(() -> sendChatMessage(client, Component.literal("§7§o[Gemini] Still thinking...")));
             }, SLOW_RESPONSE_DELAY_SECONDS, TimeUnit.SECONDS);
 
             GeminiIntegration.askGemini(
@@ -234,6 +229,41 @@ public class AskGeminiClient implements ClientModInitializer {
             // Prevent the message from being sent to the multiplayer server.
             return false;
         });
+    }
+
+    private static LiteralArgumentBuilder<FabricClientCommandSource> literal(String name) {
+        //? if >=26.4 {
+        return ClientCommands.literal(name);
+        //?} else {
+        /*return ClientCommandManager.literal(name);*/
+        //?}
+    }
+
+    private static <T> RequiredArgumentBuilder<FabricClientCommandSource, T> argument(String name, ArgumentType<T> type) {
+        //? if >=26.4 {
+        return ClientCommands.argument(name, type);
+        //?} else {
+        /*return ClientCommandManager.argument(name, type);*/
+        //?}
+    }
+
+    private static void addLocalChatMessage(Minecraft client, Component message) {
+        //? if >=26.4 {
+        client.gui.hud.getChat().addClientSystemMessage(message);
+        //?} else {
+        /*client.gui.getChat().addMessage(message);*/
+        //?}
+    }
+
+    private static void sendChatMessage(Minecraft client, Component message) {
+        if (client.player == null) {
+            return;
+        }
+        //? if >=26.4 {
+        client.player.sendSystemMessage(message);
+        //?} else {
+        /*client.player.displayClientMessage(message, false);*/
+        //?}
     }
 
     private static String thinkingLevelTooltip(GeminiIntegration.ThinkingLevel level) {
@@ -282,10 +312,10 @@ public class AskGeminiClient implements ClientModInitializer {
 
             for (String visualLine : wrapText(paragraph, MAX_LINE_CHARS)) {
                 if (isFirstLine) {
-                    client.player.sendSystemMessage(Component.literal(prefixColor + "[Gemini] " + textColor + visualLine));
+                    sendChatMessage(client, Component.literal(prefixColor + "[Gemini] " + textColor + visualLine));
                     isFirstLine = false;
                 } else {
-                    client.player.sendSystemMessage(Component.literal(textColor + " " + visualLine));
+                    sendChatMessage(client, Component.literal(textColor + " " + visualLine));
                 }
             }
         }
