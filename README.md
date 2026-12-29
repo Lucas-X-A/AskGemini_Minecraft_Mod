@@ -1,115 +1,108 @@
 # AskGemini
 
+![Minecraft](https://img.shields.io/badge/Minecraft-1.20.1%20%7C%201.21.x%20%7C%2026.x-brightgreen)
+![Fabric](https://img.shields.io/badge/Loader-Fabric-dbd0b4)
 ![Java](https://img.shields.io/badge/Java-17%20%7C%2021%20%7C%2025-orange)
-![Fabric](https://img.shields.io/badge/Loader-Fabric-box)
-![License](https://img.shields.io/badge/License-GPLv3-blue)
-![Version](https://img.shields.io/badge/Minecraft-1.20.1%20%7C%201.21.x%20%7C%2026.x-brightgreen)
-[![Modrinth](https://img.shields.io/badge/Modrinth-Download-success?logo=modrinth)](https://modrinth.com/mod/askgemini)
-[![CurseForge](https://img.shields.io/badge/CurseForge-Download-orange?logo=curseforge)](https://www.curseforge.com/minecraft/mc-mods/askgemini)
+![License](https://img.shields.io/badge/License-GPL--3.0-blue)
+[![Modrinth](https://img.shields.io/badge/Modrinth-Download-1bd96a?logo=modrinth)](https://modrinth.com/mod/askgemini)
+[![CurseForge](https://img.shields.io/badge/CurseForge-Download-f16436?logo=curseforge)](https://www.curseforge.com/minecraft/mc-mods/askgemini)
 
-**AskGemini** is a client-side Minecraft Fabric mod that integrates Google's Gemini AI directly into your in-game chat.
+AskGemini is a client-side Fabric mod that connects the in-game Minecraft chat to the Google Gemini API.
 
-It allows players to ask questions, get crafting recipes, building tips, or just chat with the AI without ever leaving the game world. The mod is designed to be lightweight, fast, and unobtrusive.
+Prompts prefixed with `@Gemini`, `@gemini`, or `@GEMINI` are intercepted locally, sent asynchronously to Gemini, and printed only to your local chat HUD without ever reaching a multiplayer server.
 
----
+## Features
 
-## 🚀 Features
+- **Client-side only:** Works in singleplayer and multiplayer without requiring server installation; intercepted prompts are never transmitted to the game server.
+- **Multi-turn context:** Keeps a sliding window of recent turns for follow-up questions, resettable at any time with `/gemini clear`.
+- **Selectable models and thinking depth:** Switch between current Gemini models (`/gemini model`) and adjust reasoning effort (`/gemini thinking`) in-game with tab completion.
+- **Asynchronous I/O:** Network requests run off the render thread with connect/request timeouts so gameplay never stalls.
+- **Chat-friendly formatting:** Converts common Markdown syntax (bold, italic, headers, inline code, bullet lists) into Minecraft formatting codes while preserving item and block identifiers containing underscores.
 
-* **🧠 Contextual Conversation:** The AI remembers your chat history. You can ask follow-up questions (e.g., *"How do I craft that?"*) without repeating yourself.
-* **💬 In-Game AI Chat:** Seamlessly talk to the latest Google Gemini models (Gemini 3.5 Flash-Lite, Gemini Helium, Gemini Neon, and Gemini Carbon) directly from the chat HUD.
-* **⚡ Zero Lag:** All requests are processed asynchronously. The game **never freezes** while waiting for a response.
-* **🎨 Rich Text Support:** Automatically converts Markdown (Bold, Italic, Code Blocks) from the AI into Minecraft's legacy color formatting.
-* **🔒 Secure & Private:**  API Keys are stored locally using Base64 encoding.
-    * Chat messages starting with `@Gemini` are **client-side only** (they are never sent to the multiplayer server, preserving privacy).
-* **🌈 Visual Feedback:** Dynamic color coding for success messages and errors messages.
+## Supported Versions
 
-## 🛠️ Installation (For Players)
+| Minecraft | Java | Minimum Fabric Loader | Required Dependency |
+| :--- | :--- | :--- | :--- |
+| `1.20.1` | 17+ | `0.16.10` | [Fabric API](https://modrinth.com/mod/fabric-api) |
+| `1.21.1` | 21+ | `0.16.10` | [Fabric API](https://modrinth.com/mod/fabric-api) |
+| `1.21.11` | 21+ | `0.18.4` | [Fabric API](https://modrinth.com/mod/fabric-api) |
+| `26.3` | 25+ | `0.19.3` | [Fabric API](https://modrinth.com/mod/fabric-api) |
+| `26.4` / `26.4.1` | 25+ | `0.20.1` | [Fabric API](https://modrinth.com/mod/fabric-api) |
 
-1.  **Prerequisites:**
-    * Make sure you have [Minecraft Java Edition](https://www.minecraft.net/) installed.
-    * Install the [Fabric Loader](https://fabricmc.net/use/) for Minecraft **1.20.1** (Java 17), **1.21.1 / 1.21.11** (Java 21), or **26.3 / 26.4 / 26.4.1** (Java 25).
-    * Download the [Fabric API](https://modrinth.com/mod/fabric-api) mod (required).
+## Installation
 
-2.  **Download AskGemini:**
-    * Download the latest version from the official pages of the mod:
-      * [Modrinth](https://modrinth.com/mod/askgemini).
-      * [CurseForge](https://www.curseforge.com/minecraft/mc-mods/askgemini)
-    * *(Alternatively, you can get the `.jar` file from the [GitHub Releases](../../releases) tab).*
+1. Install [Fabric Loader](https://fabricmc.net/use/) and [Fabric API](https://modrinth.com/mod/fabric-api) for your Minecraft version.
+2. Download the matching AskGemini `.jar` from [Modrinth](https://modrinth.com/mod/askgemini), [CurseForge](https://www.curseforge.com/minecraft/mc-mods/askgemini), or [GitHub Releases](../../releases).
+3. Place the `.jar` file in your `.minecraft/mods` directory.
 
-3.  **Install:**
-    * Place the `.jar` file into your Minecraft `mods` folder.
-    * Launch the game!
+## Configuration
 
-## 🔑 Configuration (API Key)
+1. Generate an API key in [Google AI Studio](https://aistudio.google.com/app/apikey). The free tier works with `gemini-3.5-flash-lite` and `gemini-helium`.
+2. In-game, run:
+   ```text
+   /gemini config <YOUR_API_KEY>
+   ```
+3. Settings are saved locally to `config/askgemini.json`.
 
-To use the mod, you need a free Google Gemini API Key.
+> **Security note:** The API key is sent to Google via the `x-goog-api-key` HTTP header (never in the URL). In `config/askgemini.json`, it is Base64-encoded for basic obfuscation—not encrypted—so do not share that file when distributing modpacks or game directories.
 
-1.  Go to [Google AI Studio](https://aistudio.google.com/app/apikey) and create a new API Key.
-2.  Launch Minecraft with the mod installed.
-3.  In the game, run the following command (only needed once):
-    ```
-    /gemini config <YOUR_API_KEY_HERE>
-    ```
-    *Example: `/gemini config AIzaSyD...`*
-4.  The key will be saved locally in `config/askgemini.json`.
+## Usage
 
-## ⌨️ Commands
+Prefix any chat message with `@Gemini `, `@gemini `, or `@GEMINI `:
+
+```text
+@Gemini How do I build a redstone clock?
+@gemini How does the /fill command work?
+@gemini What biomes spawn snow foxes?
+```
+
+Responses are rendered locally in chat and are visible only to you.
+
+## Commands
 
 | Command | Description |
 | :--- | :--- |
-| `/gemini config <API_KEY>` | Sets your Google Gemini API Key. (Required once). |
-| `/gemini clear` | **Clears the conversation history.** Use this if you want to start a new topic or if the AI gets confused. |
-| `/gemini model <modelId>` | Switches the active Gemini model (`gemini-3.5-flash-lite`, `gemini-helium`, `gemini-4-neon`, `gemini-4-carbon`). |
-| `/gemini thinking <level>` | Sets the reasoning depth (`auto`, `minimal`, `low`, `medium`, `high`, `xhigh`, depending on the active model). |
-| `/gemini help` | Displays the list of available commands and usage instructions in-game. |
+| `/gemini config <key>` | Saves your Google Gemini API key to `config/askgemini.json`. |
+| `/gemini model <modelId>` | Switches the active model (supports tab completion and custom Gemini model IDs). |
+| `/gemini thinking <level>` | Sets reasoning depth (`auto`, `minimal`, `low`, `medium`, `high`, `xhigh`). |
+| `/gemini clear` | Clears the local conversation history. |
+| `/gemini help` | Prints the command reference in chat. |
 
-## 🎮 Usage
+## Models and Thinking Levels
 
-Simply open the chat and type `@Gemini` or `@gemini` followed by your prompt:
+| Model ID | API Tier | Supported Thinking Levels | Notes |
+| :--- | :--- | :--- | :--- |
+| `gemini-3.5-flash-lite` | Free & Paid | `minimal` (default), `low`, `medium`, `high` | Default model; lowest latency for in-game chat. |
+| `gemini-helium` | Free & Paid | `minimal`, `low`, `medium`, `high`, `xhigh` | Higher capability; may have higher latency on the free tier. |
+| `gemini-4-neon` | Paid only | `low`, `medium`, `high`, `xhigh` | Deeper reasoning with faster completion. |
+| `gemini-4-carbon` | Paid only | `low`, `medium`, `high` | Maximum reasoning depth for complex questions. |
 
-**General Questions:**
-```text
-@Gemini How do I build a redstone clock?
+When `/gemini thinking auto` is active, AskGemini selects a chat-appropriate default per model and scales `maxOutputTokens` accordingly. Existing configs pointing to deprecated Gemini 2.5 / 3 preview models are automatically migrated on startup.
+
+## Building from Source
+
+AskGemini uses [Stonecutter](https://stonecutter.kikugie.dev/) to build all supported Minecraft versions from a single codebase. Building requires **JDK 25** (older targets are compiled via `--release 17` and `--release 21`).
+
+```bash
+git clone https://github.com/Lucas-X-A/AskGemini_Minecraft_Mod.git
+cd AskGemini_Minecraft_Mod
+./gradlew chiseledBuild
 ```
-**Creative Writing:**
-```text
-@gemini Tell me a story about a creeper who is afraid of exploding.
+
+On Windows, use `.\gradlew chiseledBuild`. Compiled `.jar` files for all targets are collected in `build/libs/`.
+
+To launch a single development client:
+
+```bash
+./gradlew :26.4:runClient
+./gradlew :26.3:runClient
+./gradlew :1.21.11:runClient
+./gradlew :1.21.1:runClient
+./gradlew :1.20.1:runClient
 ```
-**Coding Helper:**
-```text
-@gemini How does the /fill command work?
-```
-The AI response will appear in your local chat (visible only to you).
 
-## 💻 Building from Source (For Developers)
+## Changelog and License
 
-If you want to contribute or modify the mod, follow these steps:
+See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
-1.  **Clone the repository:**
-    ```bash
-    git clone https://github.com/Lucas-X-A/AskGemini_Minecraft_Mod.git
-    cd AskGemini
-    ```
-
-2.  **Build the project (all supported Minecraft versions via Stonecutter):**
-    * **Linux/macOS:**
-        ```bash
-        ./gradlew chiseledBuild
-        ```
-    * **Windows:**
-        ```powershell
-        .\gradlew chiseledBuild
-        ```
-    * *(Optional: run a single Minecraft client version with `./gradlew :26.4:runClient`, `./gradlew :26.3:runClient`, `./gradlew :1.21.11:runClient`, `./gradlew :1.21.1:runClient`, or `./gradlew :1.20.1:runClient`)*
-
-3.  **Locate the artifacts:**
-    The compiled `.jar` files for every supported Minecraft version will be collected in `build/libs/`.
-
-## 📜 License
-
-This project is licensed under the **GPLv3 License**.
-
----
-
-*Note: This mod is not affiliated with Mojang Studios or Google.*
-
+This project is licensed under the [GNU General Public License v3.0](LICENSE). AskGemini is not affiliated with Mojang Studios or Google.
